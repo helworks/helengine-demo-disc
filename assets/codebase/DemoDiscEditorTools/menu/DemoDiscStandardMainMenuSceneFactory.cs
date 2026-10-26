@@ -170,6 +170,8 @@ namespace DemoDisc.EditorTools {
 
             return new GeneratedAuthoringSceneDefinition {
                 SceneId = SceneId,
+                // Match the existing directory spelling while retaining the logical scene id.
+                SceneAssetRelativePath = "scenes/DemoDiscMainMenu.helen",
                 SceneSettings = new SceneSettingsAsset {
                     CanvasProfile = new SceneCanvasProfile {
                         Width = DemoMenuLayout.CanvasWidth,
@@ -384,7 +386,7 @@ namespace DemoDisc.EditorTools {
             itemEntity.AddComponent(itemBackground);
             ApplyNintendo64SquareCorners(itemEntity, itemBackground);
 
-            CreateTextEntity(
+            Entity labelEntity = CreateTextEntity(
                 itemEntity,
                 $"item-label-{itemDefinition.ItemId}",
                 new float3(20f, 10f, 0.1f),
@@ -398,6 +400,15 @@ namespace DemoDisc.EditorTools {
                 true,
                 definition.SurfaceBorderColor,
                 2f);
+            // Retain native font pixels and every menu entry while avoiding four extra
+            // outline quads per glyph in the PS1's shared sprite/DEBUG packet budget.
+            TextComponent label = labelEntity.Components.OfType<TextComponent>().Single();
+            EntitySaveComponent save = FindRequiredEntitySaveComponent(labelEntity);
+            EditorOverrideScope scope = EditorOverrideScope.ForPlatform(PlayStation1PlatformId);
+            TextComponent ps1Label = (TextComponent)PlatformEditingService.EnsureScopeOverrideComponent(label, save, scope);
+            ps1Label.OutlineScale = 0f;
+            PlatformEditingService.MarkScopePropertyOverride(label, save, scope, nameof(TextComponent.OutlineScale));
+            PlatformEditingService.PersistScopeOverride(label, ps1Label, save, scope);
         }
 
         /// <summary>

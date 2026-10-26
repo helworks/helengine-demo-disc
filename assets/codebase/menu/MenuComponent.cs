@@ -24,17 +24,20 @@ namespace DemoDisc.menu {
         /// <summary>
         /// Baked panels keyed by stable panel id.
         /// </summary>
-        readonly Dictionary<string, MenuPanelRuntime> PanelsById;
+        [NativeOwnedMember]
+        Dictionary<string, MenuPanelRuntime> PanelsById;
 
         /// <summary>
         /// Baked panels stored in deterministic iteration order for runtime activation updates.
         /// </summary>
-        readonly List<MenuPanelRuntime> PanelRuntimes;
+        [NativeOwnedMember]
+        List<MenuPanelRuntime> PanelRuntimes;
 
         /// <summary>
         /// History stack used by Back actions.
         /// </summary>
-        readonly List<string> PanelHistory;
+        [NativeOwnedMember]
+        List<string> PanelHistory;
 
         /// <summary>
         /// Backing field for the authored provider type name.
@@ -148,9 +151,9 @@ namespace DemoDisc.menu {
         /// <param name="entity">Owning menu root entity.</param>
         public override void ComponentRemoved(Entity entity) {
             ReleasePanelRuntimes();
-            PanelsById.Clear();
-            PanelRuntimes.Clear();
-            PanelHistory.Clear();
+            if (PanelsById != null) PanelsById.Clear();
+            if (PanelRuntimes != null) PanelRuntimes.Clear();
+            if (PanelHistory != null) PanelHistory.Clear();
             BackgroundSprite = null;
             MenuViewport = null;
             ActivePanel = null;
@@ -166,9 +169,9 @@ namespace DemoDisc.menu {
         /// </summary>
         public override void Dispose() {
             ReleasePanelRuntimes();
-            PanelsById.Clear();
-            PanelRuntimes.Clear();
-            PanelHistory.Clear();
+            NativeOwnership.Release(ref PanelsById);
+            NativeOwnership.Release(ref PanelRuntimes);
+            NativeOwnership.Release(ref PanelHistory);
             BackgroundSprite = null;
             MenuViewport = null;
             ActivePanel = null;
@@ -765,6 +768,7 @@ namespace DemoDisc.menu {
         /// Releases every bound menu panel runtime together with the nested baked item runtime records.
         /// </summary>
         void ReleasePanelRuntimes() {
+            if (PanelRuntimes == null) return;
             for (int panelIndex = 0; panelIndex < PanelRuntimes.Count; panelIndex++) {
                 ReleasePanelRuntime(PanelRuntimes[panelIndex]);
             }
@@ -780,17 +784,7 @@ namespace DemoDisc.menu {
             }
 
             panelRuntime.ItemsScrollComponent.ScrollOffsetChanged -= HandleItemsScrollOffsetChanged;
-            ReleaseItemRuntimes(panelRuntime.Items);
-        }
-
-        /// <summary>
-        /// Releases every baked menu item runtime contained by one panel runtime array.
-        /// </summary>
-        /// <param name="itemRuntimes">Baked menu item runtime array to release.</param>
-        void ReleaseItemRuntimes(MenuItemRuntime[] itemRuntimes) {
-            if (itemRuntimes == null) {
-                return;
-            }
+            panelRuntime.Dispose();
         }
 
         /// <summary>
@@ -885,14 +879,27 @@ namespace DemoDisc.menu {
                 return DemoMenuLayout.ButtonHeight + DemoMenuLayout.ButtonSpacing;
             }
 
-            if (itemsRootEntity.Children.Count >= 2) {
-                float step = (float)(itemsRootEntity.Children[1].LocalPosition.Y - itemsRootEntity.Children[0].LocalPosition.Y);
+            Entity firstItemEntity = null;
+            for (int childIndex = 0; childIndex < itemsRootEntity.Children.Count; childIndex++) {
+                Entity childEntity = itemsRootEntity.Children[childIndex];
+                // ScrollComponent can create its scrollbar before scene loading adds the actual rows.
+                if (FindFirstComponent<MenuItemComponent>(childEntity) == null) {
+                    continue;
+                }
+
+                if (firstItemEntity == null) {
+                    firstItemEntity = childEntity;
+                    continue;
+                }
+
+                float step = (float)(childEntity.LocalPosition.Y - firstItemEntity.LocalPosition.Y);
                 if (step > 0f) {
                     return step;
                 }
+                break;
             }
 
-            RoundedRectComponent background = FindFirstComponent<RoundedRectComponent>(itemsRootEntity.Children[0]);
+            RoundedRectComponent background = FindFirstComponent<RoundedRectComponent>(firstItemEntity);
             if (background != null && background.Size.Y > 0) {
                 return background.Size.Y;
             }
