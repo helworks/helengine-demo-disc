@@ -6930,7 +6930,33 @@
     }
   ],
   "stateTransitions": [],
-  "variables": [],
+  "variables": [
+    {
+      "id": "demodisc-build-mode",
+      "name": "Build mode",
+      "type": "enum",
+      "description": "Confirms DEBUG from the engine's visible green DEBUG label in the captured game content, independently of the recognized screen. Verification requires matched=true and value=DEBUG. Missing text, missing OCR coordinates, unavailable pixel analysis or a different color leave the mode unconfirmed; absence never proves Release.",
+      "enumValues": ["DEBUG"],
+      "recognition": {
+        "clues": [
+          {
+            "id": "demodisc-debug-build-green-text",
+            "type": "highlighted_text",
+            "weight": 1,
+            "params": {
+              "candidates": ["DEBUG"],
+              "highlightColorHex": "#00FF00",
+              "hueTolerance": 18,
+              "minSaturation": 0.65,
+              "minimumColorCoverage": 0.15,
+              "includeArrowRegion": false,
+              "requireArrowRegion": false
+            }
+          }
+        ]
+      }
+    }
+  ],
   "layoutProfiles": [],
   "inputCatalog": {
     "controls": [
