@@ -176,7 +176,7 @@ namespace DemoDisc.EditorTools {
             entity.LocalPosition = new float3(-3.5f, 6f, 3f);
             entity.LocalScale = float3.One;
             entity.LocalOrientation = orientation;
-            entity.AddComponent(new SpotLightComponent {
+            SpotLightComponent spotlight = new SpotLightComponent {
                 Color = new float4(0.7f, 0.85f, 1f, 1f),
                 Range = 20f,
                 InnerConeAngleDegrees = 18f,
@@ -185,7 +185,13 @@ namespace DemoDisc.EditorTools {
                 ShadowsEnabled = true,
                 ShadowMapMode = ShadowMapMode.Forced,
                 ShadowStrength = 1f
-            });
+            };
+            entity.AddComponent(spotlight);
+            // These targets accept the sun but cannot package spotlights. Retain the owner and its identity.
+            PlatformSceneAuthoringHelperService platformAuthoring = new PlatformSceneAuthoringHelperService();
+            foreach (string platformId in new[] { "dc", "xbox", "n64" }) {
+                platformAuthoring.ExcludeComponentFromScope((EditorEntity)entity, spotlight, EditorOverrideScope.ForPlatform(platformId));
+            }
             return entity;
         }
 

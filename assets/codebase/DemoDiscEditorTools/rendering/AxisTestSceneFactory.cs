@@ -39,6 +39,9 @@ namespace DemoDisc.EditorTools {
         /// </summary>
         const string ArrowModelRelativePath = "models/rendering/axis_test/directional_light_arrow.obj";
 
+        /// <summary>Native render-only Dreamcast variant; the common imported OBJ remains unchanged.</summary>
+        public const string DreamcastArrowModelRelativePath = "models/rendering/axis_test/directional_light_arrow.dc.hasset";
+
         /// <summary>
         /// Stable project-relative path to the marker material settings used by the directional-light arrow.
         /// </summary>
@@ -169,6 +172,48 @@ namespace DemoDisc.EditorTools {
         /// <returns>Runtime directional-light arrow model.</returns>
         public RuntimeModel CreateArrowRuntimeModel() {
             return AssetAuthoringService.OwningCore.RenderManager3D.BuildModelFromRaw(CreateArrowModelAsset());
+        }
+
+        /// <summary>Uses the common cylinder/cone authoring path with six radial segments for the Dreamcast GPU budget.</summary>
+        /// <returns>Identity-bearing native model with complete geometry attributes and measured bounds.</returns>
+        public ModelAsset CreateDreamcastArrowModelAsset() {
+            ModelAsset asset = CreateArrowModelAsset(6);
+            asset.Id = "Models.rendering.axis_test.directional_light_arrow.dc";
+            asset.AuthoringAssetId = ProjectAuthoringAssetIdentityCatalog.GetNativeAssetIdentity(DreamcastArrowModelRelativePath);
+            asset.FormerAuthoringAssetIds = Array.Empty<string>();
+            asset.BoundsMin = new float3(asset.Positions.Min(position => position.X), asset.Positions.Min(position => position.Y), asset.Positions.Min(position => position.Z));
+            asset.BoundsMax = new float3(asset.Positions.Max(position => position.X), asset.Positions.Max(position => position.Y), asset.Positions.Max(position => position.Z));
+            return asset;
+        }
+
+        /// <summary>Resolves the static scales shared by both Axis scenes before PS1 render-only baking.</summary>
+        /// <param name="modelName">One of the six explicitly authored axis geometry roles.</param>
+        /// <returns>The common authored entity scale, without changing other platform transforms.</returns>
+        public static float3 GetPlayStationAxisModelScale(string modelName) {
+            return modelName switch {
+                "arrow" => new float3(8f, 8f, 8f),
+                "floor" => new float3(14f, 0.5f, 14f),
+                "ground" => new float3(14f, 14f, 0.5f),
+                "x_axis" => new float3(10f, 0.5f, 0.5f),
+                "y_axis" => new float3(0.5f, 10f, 0.5f),
+                "z_axis" => new float3(0.5f, 0.5f, 10f),
+                _ => throw new ArgumentException("Unknown PS1 axis model role.", nameof(modelName))
+            };
+        }
+
+        /// <summary>Builds a native render-only variant so the PS1 GTE receives a unit-scale entity matrix.</summary>
+        /// <param name="modelName">Explicit geometry role whose native path and identity are registered in the catalog.</param>
+        /// <returns>Original topology with static scale baked into positions and inverse-transpose normals.</returns>
+        public ModelAsset CreatePlayStationAxisModelAsset(string modelName) {
+            float3 scale = GetPlayStationAxisModelScale(modelName);
+            ModelAsset asset = modelName == "arrow" ? CreateArrowModelAsset() : ModelUtils.GenerateCubeMesh(float3.Zero, float3.One);
+            asset.Id = "Models.rendering.axis_test.ps1." + modelName;
+            asset.AuthoringAssetId = ProjectAuthoringAssetIdentityCatalog.GetNativeAssetIdentity("models/rendering/axis_test/ps1/" + modelName + ".hasset");
+            asset.FormerAuthoringAssetIds = Array.Empty<string>();
+            ModelTessellationProcessor.ApplyBakeScale(asset, scale);
+            asset.BoundsMin = new float3(asset.Positions.Min(position => position.X), asset.Positions.Min(position => position.Y), asset.Positions.Min(position => position.Z));
+            asset.BoundsMax = new float3(asset.Positions.Max(position => position.X), asset.Positions.Max(position => position.Y), asset.Positions.Max(position => position.Z));
+            return asset;
         }
 
         /// <summary>
@@ -422,8 +467,9 @@ namespace DemoDisc.EditorTools {
         /// <summary>
         /// Builds one combined model asset that matches the editor directional-light icon orientation.
         /// </summary>
+        /// <param name="roundSegments">Radial segments shared by the shaft and head; defaults to the existing common geometry.</param>
         /// <returns>Combined directional-light arrow model asset.</returns>
-        ModelAsset CreateArrowModelAsset() {
+        ModelAsset CreateArrowModelAsset(int roundSegments = ArrowRoundSegments) {
             List<float3> positions = new List<float3>();
             List<float3> normals = new List<float3>();
             List<float2> texCoords = new List<float2>();
@@ -435,7 +481,7 @@ namespace DemoDisc.EditorTools {
                 normals,
                 texCoords,
                 indices,
-                TransformGizmoMeshFactory.CreateCylinder(ArrowShaftRadius, ArrowShaftLength, ArrowRoundSegments),
+                TransformGizmoMeshFactory.CreateCylinder(ArrowShaftRadius, ArrowShaftLength, roundSegments),
                 forwardOrientation,
                 float3.Zero);
             AppendModelAsset(
@@ -443,7 +489,7 @@ namespace DemoDisc.EditorTools {
                 normals,
                 texCoords,
                 indices,
-                TransformGizmoMeshFactory.CreateCone(ArrowHeadRadius, ArrowHeadLength, ArrowRoundSegments),
+                TransformGizmoMeshFactory.CreateCone(ArrowHeadRadius, ArrowHeadLength, roundSegments),
                 forwardOrientation,
                 new float3(0f, 0f, -ArrowShaftLength));
 

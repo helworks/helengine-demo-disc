@@ -33,6 +33,15 @@ namespace DemoDisc.EditorTools {
         /// </summary>
         readonly EditorAuthoringTransaction Transaction;
 
+        /// <summary>One transaction-owned native arrow variant shared by both Dreamcast axis scenes.</summary>
+        SceneAssetReference DreamcastArrowModelReference;
+
+        /// <summary>Transaction-owned PS1 static variants reused by both Axis scenes without duplicating native identities.</summary>
+        readonly Dictionary<string, SceneAssetReference> PlayStationAxisModelReferences = new Dictionary<string, SceneAssetReference>(StringComparer.Ordinal);
+
+        /// <summary>Transaction-owned PS1 static variants for the shadow plaza and PBR floors.</summary>
+        readonly Dictionary<string, SceneAssetReference> PlayStationStaticModelReferences = new Dictionary<string, SceneAssetReference>(StringComparer.Ordinal);
+
         /// <summary>
         /// Lazily created scope rewriter backing <see cref="GroupFirstScopeRewriteServiceValue"/>.
         /// </summary>
@@ -92,6 +101,19 @@ namespace DemoDisc.EditorTools {
                 Entity[] desktopPresentationRoots = sceneDefinition.DesktopPresentationRootEntities ?? Array.Empty<Entity>();
                 AddUniqueRoots(rootsToDispose, sceneDefinition.RootEntities);
                 AddUniqueRoots(rootsToDispose, desktopPresentationRoots);
+                if (sceneDefinition.SceneId is RenderingSceneGenerator.DirectionalShadowPlazaSceneId or
+                    RenderingSceneGenerator.PbrMaterialGallerySceneId or RenderingSceneGenerator.PbrShadowTheaterSceneId) {
+                    ConfigureDreamcastGeneratedSphereModels(CombineRootSets(sceneDefinition.RootEntities, desktopPresentationRoots));
+                    ConfigurePlayStationGeneratedSphereModels(CombineRootSets(sceneDefinition.RootEntities, desktopPresentationRoots));
+                }
+                if (sceneDefinition.SceneId is RenderingSceneGenerator.AxisTestSceneId or RenderingSceneGenerator.AxisTest2SceneId) {
+                    ConfigureDreamcastAxisArrowModel(CombineRootSets(sceneDefinition.RootEntities, desktopPresentationRoots));
+                    ConfigurePlayStationAxisModelScales(CombineRootSets(sceneDefinition.RootEntities, desktopPresentationRoots));
+                }
+                if (sceneDefinition.SceneId is RenderingSceneGenerator.DirectionalShadowPlazaSceneId or
+                    RenderingSceneGenerator.PbrMaterialGallerySceneId or RenderingSceneGenerator.PbrTexturedShowcaseSceneId) {
+                    ConfigurePlayStationStaticModelScales(CombineRootSets(sceneDefinition.RootEntities, desktopPresentationRoots));
+                }
                 AdoptGroupFirstLevelOrderForRoots(sceneDefinition.RootEntities);
                 AdoptGroupFirstLevelOrderForRoots(desktopPresentationRoots);
                 Entity[] rootsToWrite = CombineRootSets(sceneDefinition.RootEntities, desktopPresentationRoots);
@@ -118,6 +140,192 @@ namespace DemoDisc.EditorTools {
                     sceneDefinition.AuthoringAssetId);
             } finally {
                 DisposeGeneratedRoots(rootsToDispose);
+            }
+        }
+
+        /// <summary>Authors a Dreamcast-only render variant without changing the shared primitive or CPU companions.</summary>
+        void ConfigureDreamcastGeneratedSphereModels(Entity[] roots) {
+            RuntimeModel sphere = AuthoringSession.GeneratedModelCache.GetRuntimeModel(EngineGeneratedModelCache.SphereAssetId);
+            MeshComponentModifierStackService stacks = new MeshComponentModifierStackService();
+            List<Entity> entities = new List<Entity>();
+            foreach (Entity root in roots) CollectEntitiesWithComponent<MeshComponent>(root, entities);
+            foreach (Entity entity in entities) {
+                foreach (MeshComponent mesh in entity.Components.OfType<MeshComponent>()) {
+                    if (!ReferenceEquals(mesh.Model, sphere)) continue;
+                    EntitySaveComponent save = entity.Components.OfType<EntitySaveComponent>().Single();
+                    EntityComponentSaveState state = save.GetOrCreateComponentState(mesh);
+                    if (state.TryGetAssetReference(nameof(MeshComponent.Model), out SceneAssetReference reference) &&
+                        (reference.SourceKind != SceneAssetReferenceSourceKind.Generated || reference.AssetId != ModelUtils.GeneratedSphereModelId)) continue;
+                    List<MeshComponentModifier> stack = stacks.GetScopeEditableStack(state, "dc");
+                    MeshComponentModifier reduction = stack.LastOrDefault(modifier => modifier.Kind == MeshComponentModifier.ReduceKind);
+                    if (reduction == null) {
+                        reduction = new MeshComponentModifier(MeshComponentModifier.ReduceKind);
+                        stack.Add(reduction);
+                    }
+                    reduction.ReductionEnabled = true;
+                    reduction.MaximumVertices = 64;
+                    reduction.MaximumIndices = 384;
+                    reduction.SphereRings = 6;
+                    reduction.SphereSectors = 8;
+                    stacks.SetStack(state, EditorOverrideScope.ForPlatform("dc"), stack);
+                }
+            }
+        }
+
+        /// <summary>Keeps PS1 sphere consumers within model and frame packet budgets, leaving CPU geometry unchanged.</summary>
+        void ConfigurePlayStationGeneratedSphereModels(Entity[] roots) {
+            RuntimeModel sphere = AuthoringSession.GeneratedModelCache.GetRuntimeModel(EngineGeneratedModelCache.SphereAssetId);
+            MeshComponentModifierStackService stacks = new MeshComponentModifierStackService();
+            List<Entity> entities = new List<Entity>();
+            foreach (Entity root in roots) CollectEntitiesWithComponent<MeshComponent>(root, entities);
+            foreach (Entity entity in entities) {
+                foreach (MeshComponent mesh in entity.Components.OfType<MeshComponent>()) {
+                    if (!ReferenceEquals(mesh.Model, sphere)) continue;
+                    EntitySaveComponent save = entity.Components.OfType<EntitySaveComponent>().Single();
+                    EntityComponentSaveState state = save.GetOrCreateComponentState(mesh);
+                    if (state.TryGetAssetReference(nameof(MeshComponent.Model), out SceneAssetReference reference) &&
+                        (reference.SourceKind != SceneAssetReferenceSourceKind.Generated || reference.AssetId != ModelUtils.GeneratedSphereModelId)) continue;
+                    List<MeshComponentModifier> stack = stacks.GetScopeEditableStack(state, "ps1");
+                    MeshComponentModifier reduction = stack.LastOrDefault(modifier => modifier.Kind == MeshComponentModifier.ReduceKind);
+                    if (reduction == null) {
+                        reduction = new MeshComponentModifier(MeshComponentModifier.ReduceKind);
+                        stack.Add(reduction);
+                    }
+                    reduction.ReductionEnabled = true;
+                    reduction.MaximumVertices = 256;
+                    reduction.MaximumIndices = 768;
+                    reduction.SphereRings = 2;
+                    reduction.SphereSectors = 4;
+                    stacks.SetStack(state, EditorOverrideScope.ForPlatform("ps1"), stack);
+                }
+            }
+        }
+
+        /// <summary>Overrides only the axis-arrow GPU consumer with the existing six-segment primitive composition.</summary>
+        /// <param name="roots">Axis scene roots before the common scope-order migration.</param>
+        void ConfigureDreamcastAxisArrowModel(Entity[] roots) {
+            List<Entity> entities = new List<Entity>();
+            foreach (Entity root in roots) CollectEntitiesWithComponent<MeshComponent>(root, entities);
+            foreach (Entity entity in entities) {
+                foreach (MeshComponent mesh in entity.Components.OfType<MeshComponent>()) {
+                    EntitySaveComponent save = entity.Components.OfType<EntitySaveComponent>().Single();
+                    EntityComponentSaveState state = save.GetOrCreateComponentState(mesh);
+                    if (!state.TryGetAssetReference(nameof(MeshComponent.Model), out SceneAssetReference reference) ||
+                        reference.SourceKind != SceneAssetReferenceSourceKind.FileSystem ||
+                        reference.RelativePath != "models/rendering/axis_test/directional_light_arrow.obj") continue;
+                    if (DreamcastArrowModelReference == null) {
+                        Transaction.WriteAsset(AxisTestSceneFactory.DreamcastArrowModelRelativePath,
+                            new AxisTestSceneFactory(AuthoringSession, Transaction).CreateDreamcastArrowModelAsset());
+                        DreamcastArrowModelReference = Transaction.CreateReference(AxisTestSceneFactory.DreamcastArrowModelRelativePath, AssetEntryKind.Model);
+                    }
+                    EntityComponentPlatformOverrideState dc = state.GetOrCreateScopedPlatformOverride(EditorOverrideScope.ForPlatform("dc"));
+                    dc.SetPropertyOverride(nameof(MeshComponent.Model));
+                    dc.SetAssetReference(nameof(MeshComponent.Model), DreamcastArrowModelReference);
+                }
+            }
+        }
+
+        /// <summary>Bakes seven fixed render scales into PS1-only models without changing common geometry or CPU references.</summary>
+        /// <param name="roots">Generated content before platform scope-order migration.</param>
+        void ConfigurePlayStationStaticModelScales(Entity[] roots) {
+            List<Entity> entities = new List<Entity>();
+            foreach (Entity root in roots) CollectEntitiesWithComponent<MeshComponent>(root, entities);
+            foreach (Entity entity in entities) {
+                if (entity is not EditorEntity authored) throw new InvalidOperationException("Generated static models require editor-owned entities.");
+                (string Path, float3 Scale, bool Plane) variant = authored.Name switch {
+                    "DirectionalShadowPlazaGround" => ("directional_shadow_plaza/ps1/ground", new float3(48f, 1f, 48f), true),
+                    "DirectionalShadowPlazaShadowMast" => ("directional_shadow_plaza/ps1/shadow_mast", new float3(1.4f, 14f, 1.4f), false),
+                    "DirectionalShadowPlazaWestTower" => ("directional_shadow_plaza/ps1/west_tower", new float3(6f, 14f, 6f), false),
+                    "DirectionalShadowPlazaCentralTower" => ("directional_shadow_plaza/ps1/central_tower", new float3(7f, 18f, 7f), false),
+                    "DirectionalShadowPlazaEastTower" => ("directional_shadow_plaza/ps1/east_tower", new float3(5f, 12f, 5f), false),
+                    "PbrMaterialGalleryGround" => ("pbr_material_gallery/ps1/ground", new float3(14f, 1f, 14f), true),
+                    "PbrTexturedShowcaseGround" => ("pbr_textured_showcase/ps1/ground", new float3(12f, 1f, 12f), true),
+                    _ => (null, float3.One, false)
+                };
+                if (variant.Path == null) continue;
+                if (entity.LocalScale != variant.Scale) {
+                    throw new InvalidOperationException("PS1 static model no longer matches the authored scale for " + authored.Name + ".");
+                }
+                EntitySaveComponent save = entity.Components.OfType<EntitySaveComponent>().Single();
+                foreach (MeshComponent mesh in entity.Components.OfType<MeshComponent>()) {
+                    EntityComponentSaveState state = save.GetOrCreateComponentState(mesh);
+                    string sourceId = variant.Plane ? ModelUtils.GeneratedPlaneModelId : ModelUtils.GeneratedCubeModelId;
+                    if (state.TryGetAssetReference(nameof(MeshComponent.Model), out SceneAssetReference common)) {
+                        if (common.SourceKind != SceneAssetReferenceSourceKind.Generated || common.AssetId != sourceId) {
+                            throw new InvalidOperationException("PS1 static model would replace an unexpected common model on " + authored.Name + ".");
+                        }
+                    } else if (!ReferenceEquals(mesh.Model, AuthoringSession.GeneratedModelCache.GetRuntimeModel(
+                        variant.Plane ? EngineGeneratedModelCache.PlaneAssetId : EngineGeneratedModelCache.CubeAssetId))) {
+                        throw new InvalidOperationException("PS1 static model requires the common authored primitive on " + authored.Name + ".");
+                    }
+                    string relativePath = "models/rendering/" + variant.Path + ".hasset";
+                    if (!PlayStationStaticModelReferences.TryGetValue(relativePath, out SceneAssetReference reference)) {
+                        using ModelAsset model = variant.Plane ? ModelUtils.GeneratePlaneMesh(float3.Zero, float3.One) : ModelUtils.GenerateCubeMesh(float3.Zero, float3.One);
+                        model.Id = "Models.rendering." + variant.Path.Replace('/', '.');
+                        model.AuthoringAssetId = ProjectAuthoringAssetIdentityCatalog.GetNativeAssetIdentity(relativePath);
+                        model.FormerAuthoringAssetIds = Array.Empty<string>();
+                        ModelTessellationProcessor.ApplyBakeScale(model, variant.Scale);
+                        model.BoundsMin = new float3(model.Positions.Min(position => position.X), model.Positions.Min(position => position.Y), model.Positions.Min(position => position.Z));
+                        model.BoundsMax = new float3(model.Positions.Max(position => position.X), model.Positions.Max(position => position.Y), model.Positions.Max(position => position.Z));
+                        Transaction.WriteAsset(relativePath, model);
+                        reference = Transaction.CreateReference(relativePath, AssetEntryKind.Model);
+                        PlayStationStaticModelReferences.Add(relativePath, reference);
+                    }
+                    EntityComponentPlatformOverrideState ps1 = state.GetOrCreateScopedPlatformOverride(EditorOverrideScope.ForPlatform("ps1"));
+                    ps1.SetPropertyOverride(nameof(MeshComponent.Model));
+                    ps1.SetAssetReference(nameof(MeshComponent.Model), reference);
+                }
+                SceneEntityPlatformTransformOverrideAsset transform = save.GetOrCreateTransformPlatformOverride(EditorOverrideScope.ForPlatform("ps1"));
+                transform.HasLocalScaleOverride = true;
+                transform.LocalScale = float3.One;
+            }
+        }
+
+        /// <summary>Moves only six authored static scales into PS1 GPU models, leaving CPU and other platform consumers intact.</summary>
+        /// <param name="roots">Axis scene roots before the common scope-order migration.</param>
+        void ConfigurePlayStationAxisModelScales(Entity[] roots) {
+            List<Entity> entities = new List<Entity>();
+            foreach (Entity root in roots) CollectEntitiesWithComponent<MeshComponent>(root, entities);
+            foreach (Entity entity in entities) {
+                if (entity is not EditorEntity authored) throw new InvalidOperationException("Generated axis models require editor-owned entities.");
+                string modelName = authored.Name switch {
+                    "AxisTestSunArrow" or "AxisTest2SunArrow" => "arrow",
+                    "AxisTestFloor" or "AxisTest2Floor" => "floor",
+                    "AxisTestGround" or "AxisTest2Ground" => "ground",
+                    "AxisTestXAxis" or "AxisTest2XAxis" => "x_axis",
+                    "AxisTestYAxis" or "AxisTest2YAxis" => "y_axis",
+                    "AxisTestZAxis" or "AxisTest2ZAxis" => "z_axis",
+                    _ => null
+                };
+                if (modelName == null) continue;
+                if (entity.LocalScale != AxisTestSceneFactory.GetPlayStationAxisModelScale(modelName)) {
+                    throw new InvalidOperationException("PS1 axis static model no longer matches the authored scale for " + authored.Name + ".");
+                }
+                EntitySaveComponent save = entity.Components.OfType<EntitySaveComponent>().Single();
+                foreach (MeshComponent mesh in entity.Components.OfType<MeshComponent>()) {
+                    EntityComponentSaveState state = save.GetOrCreateComponentState(mesh);
+                    if (state.TryGetAssetReference(nameof(MeshComponent.Model), out SceneAssetReference common)) {
+                        bool expected = modelName == "arrow"
+                            ? common.SourceKind == SceneAssetReferenceSourceKind.FileSystem && common.RelativePath == "models/rendering/axis_test/directional_light_arrow.obj"
+                            : common.SourceKind == SceneAssetReferenceSourceKind.Generated && common.AssetId == ModelUtils.GeneratedCubeModelId;
+                        if (!expected) throw new InvalidOperationException("PS1 axis static model would replace an unexpected common model on " + authored.Name + ".");
+                    } else if (modelName == "arrow" || !ReferenceEquals(mesh.Model, AuthoringSession.GeneratedModelCache.GetRuntimeModel(EngineGeneratedModelCache.CubeAssetId))) {
+                        throw new InvalidOperationException("PS1 axis static model requires the common authored model on " + authored.Name + ".");
+                    }
+                    if (!PlayStationAxisModelReferences.TryGetValue(modelName, out SceneAssetReference reference)) {
+                        string relativePath = "models/rendering/axis_test/ps1/" + modelName + ".hasset";
+                        using ModelAsset model = new AxisTestSceneFactory(AuthoringSession, Transaction).CreatePlayStationAxisModelAsset(modelName);
+                        Transaction.WriteAsset(relativePath, model);
+                        reference = Transaction.CreateReference(relativePath, AssetEntryKind.Model);
+                        PlayStationAxisModelReferences.Add(modelName, reference);
+                    }
+                    EntityComponentPlatformOverrideState ps1 = state.GetOrCreateScopedPlatformOverride(EditorOverrideScope.ForPlatform("ps1"));
+                    ps1.SetPropertyOverride(nameof(MeshComponent.Model));
+                    ps1.SetAssetReference(nameof(MeshComponent.Model), reference);
+                }
+                SceneEntityPlatformTransformOverrideAsset transform = save.GetOrCreateTransformPlatformOverride(EditorOverrideScope.ForPlatform("ps1"));
+                transform.HasLocalScaleOverride = true;
+                transform.LocalScale = float3.One;
             }
         }
 
@@ -349,39 +557,22 @@ namespace DemoDisc.EditorTools {
         }
 
         /// <summary>
-        /// Renumbers one root set so every entity sits above the supplied id. The dual-screen presentation
-        /// holds no entity references, so renumbering it cannot invalidate an authored binding.
+        /// Renumbers one root set above the supplied id while retaining bindings within each hierarchy.
         /// </summary>
         /// <param name="roots">Roots to renumber.</param>
         /// <param name="minimumExclusiveId">Id every renumbered entity must exceed.</param>
         static void AssignEntityIdsAbove(Entity[] roots, uint minimumExclusiveId) {
-            uint nextId = minimumExclusiveId + 1u;
+            uint nextId = checked(minimumExclusiveId + 1u);
+            GeneratedEntityIdReassignmentService reassignment = new GeneratedEntityIdReassignmentService();
             for (int index = 0; index < roots.Length; index++) {
-                AssignEntityIdsAbove(roots[index], ref nextId);
-            }
-        }
-
-        /// <summary>
-        /// Renumbers one hierarchy from the supplied running id.
-        /// </summary>
-        /// <param name="entity">Hierarchy root to renumber.</param>
-        /// <param name="nextId">Running id, advanced for every visited entity.</param>
-        static void AssignEntityIdsAbove(Entity entity, ref uint nextId) {
-            if (entity == null) {
-                return;
-            }
-
-            if (TryFindEntitySaveComponent(entity, out EntitySaveComponent saveComponent)) {
-                saveComponent.EntityId = nextId;
-                nextId++;
-            }
-
-            if (entity.Children == null) {
-                return;
-            }
-
-            for (int index = 0; index < entity.Children.Count; index++) {
-                AssignEntityIdsAbove(entity.Children[index], ref nextId);
+                if (roots[index] == null) continue;
+                if (!(roots[index] is EditorEntity editorRoot)) {
+                    throw new InvalidOperationException("Generated handheld roots must be editor entities.");
+                }
+                reassignment.Reassign(editorRoot, () => checked(nextId++), entity => {
+                    if (TryFindEntitySaveComponent(entity, out EntitySaveComponent save)) return save;
+                    throw new InvalidOperationException("Generated handheld entities must carry their save component.");
+                });
             }
         }
 

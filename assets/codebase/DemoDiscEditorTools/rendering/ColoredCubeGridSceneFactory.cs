@@ -113,7 +113,7 @@ namespace DemoDisc.EditorTools {
         /// <summary>
         /// Relative project folder used for the generated colored cube-grid materials.
         /// </summary>
-        const string MaterialRootRelativePath = "Materials/rendering/colored_cube_grid";
+        const string MaterialRootRelativePath = "materials/rendering/colored_cube_grid";
 
 
         /// <summary>

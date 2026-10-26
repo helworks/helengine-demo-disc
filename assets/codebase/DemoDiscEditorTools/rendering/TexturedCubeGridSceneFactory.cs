@@ -74,21 +74,6 @@ namespace DemoDisc.EditorTools {
         const string TextureIdFieldId = "texture-id";
 
         /// <summary>
-        /// Stable DS material field identifier used for cooked imported texture paths.
-        /// </summary>
-        const string DsTextureRelativePathFieldId = "texture-relative-path";
-
-        /// <summary>
-        /// Stable GameCube material field identifier used for cooked imported texture paths.
-        /// </summary>
-        const string GameCubeTextureRelativePathFieldId = "texture-relative-path";
-
-        /// <summary>
-        /// Stable PS2 material field identifier used for cooked imported texture paths.
-        /// </summary>
-        const string Ps2TextureRelativePathFieldId = "texture-relative-path";
-
-        /// <summary>
         /// Stable DS material field identifier used to select fixed-pipeline lighting behavior.
         /// </summary>
         const string LightingModeFieldId = "lighting-mode";
@@ -136,7 +121,7 @@ namespace DemoDisc.EditorTools {
         /// <summary>
         /// Relative project folder used for the generated textured cube-grid materials.
         /// </summary>
-        const string MaterialRootRelativePath = "Materials/rendering/textured_cube_grid";
+        const string MaterialRootRelativePath = "materials/rendering/textured_cube_grid";
 
         /// <summary>
         /// Relative project folder used for the generated textured cube-grid texture sources.
@@ -685,7 +670,6 @@ namespace DemoDisc.EditorTools {
             GeneratedMaterialPlatformDefinition ps2Settings = definition.GetOrCreatePlatform("ps2");
             ps2Settings.SchemaId = Ps2MaterialSchemaId;
             ps2Settings.SetFieldValue(TextureIdFieldId, CubeTextureAssetIds[cubeIndex]);
-            ps2Settings.SetFieldValue(Ps2TextureRelativePathFieldId, "cooked/imported/" + CubeTextureAssetIds[cubeIndex]);
             ps2Settings.SetFieldValue(AlphaModeFieldId, "opaque");
             ps2Settings.SetFieldValue(DoubleSidedFieldId, "false");
             ps2Settings.SetFieldValue(Ps2CastShadowsFieldId, "true");
@@ -704,7 +688,6 @@ namespace DemoDisc.EditorTools {
             GeneratedMaterialPlatformDefinition gameCubeSettings = definition.GetOrCreatePlatform("gamecube");
             gameCubeSettings.SchemaId = GameCubeMaterialSchemaId;
             gameCubeSettings.SetFieldValue(TextureIdFieldId, CubeTextureAssetIds[cubeIndex]);
-            gameCubeSettings.SetFieldValue(GameCubeTextureRelativePathFieldId, "cooked/imported/" + CubeTextureAssetIds[cubeIndex]);
             gameCubeSettings.SetFieldValue(DoubleSidedFieldId, "false");
             gameCubeSettings.SetFieldValue(VertexColorModeFieldId, "ignore");
             gameCubeSettings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
@@ -713,7 +696,6 @@ namespace DemoDisc.EditorTools {
             GeneratedMaterialPlatformDefinition dsSettings = definition.GetOrCreatePlatform("ds");
             dsSettings.SchemaId = DsMaterialSchemaId;
             dsSettings.SetFieldValue(TextureIdFieldId, CubeTextureAssetIds[cubeIndex]);
-            dsSettings.SetFieldValue(DsTextureRelativePathFieldId, "cooked/imported/" + CubeTextureAssetIds[cubeIndex]);
             dsSettings.SetFieldValue(DoubleSidedFieldId, "false");
             dsSettings.SetFieldValue(VertexColorModeFieldId, "ignore");
             dsSettings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
@@ -724,7 +706,6 @@ namespace DemoDisc.EditorTools {
             windowsSettings.SetFieldValue(UseCustomShaderFieldId, "false");
             windowsSettings.SetFieldValue(ShaderAssetIdFieldId, StandardShaderAssetId);
             windowsSettings.SetFieldValue(TextureIdFieldId, CubeTextureAssetIds[cubeIndex]);
-            windowsSettings.SetFieldValue(Ps2TextureRelativePathFieldId, "cooked/imported/" + CubeTextureAssetIds[cubeIndex]);
             windowsSettings.SetFieldValue(CastsShadowFieldId, "true");
             windowsSettings.SetFieldValue(ReceivesShadowFieldId, "true");
             windowsSettings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");

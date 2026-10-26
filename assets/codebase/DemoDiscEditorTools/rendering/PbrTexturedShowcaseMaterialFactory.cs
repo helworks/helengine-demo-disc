@@ -59,7 +59,6 @@ namespace DemoDisc.EditorTools {
         const string RoughnessTextureIdFieldId = "roughness-texture-id";
         const string MetallicFieldId = "metallic";
         const string SpecularFieldId = "specular";
-        const string TextureRelativePathFieldId = "texture-relative-path";
         const string BaseColorFieldId = "base-color";
         const string CastsShadowFieldId = "casts-shadow";
         const string Ps2CastShadowsFieldId = "cast-shadows";
@@ -188,7 +187,6 @@ namespace DemoDisc.EditorTools {
         void ConfigurePs2Platform(GeneratedMaterialPlatformDefinition platformDefinition, string textureAssetId) {
             platformDefinition.SchemaId = Ps2MaterialSchemaId;
             platformDefinition.SetFieldValue(TextureIdFieldId, textureAssetId);
-            platformDefinition.SetFieldValue(TextureRelativePathFieldId, "cooked/imported/" + textureAssetId);
             platformDefinition.SetFieldValue(AlphaModeFieldId, "opaque");
             platformDefinition.SetFieldValue(DoubleSidedFieldId, "false");
             platformDefinition.SetFieldValue(Ps2CastShadowsFieldId, "true");
@@ -202,7 +200,6 @@ namespace DemoDisc.EditorTools {
         void ConfigureGameCubePlatform(GeneratedMaterialPlatformDefinition platformDefinition, string textureAssetId) {
             platformDefinition.SchemaId = GameCubeMaterialSchemaId;
             platformDefinition.SetFieldValue(TextureIdFieldId, textureAssetId);
-            platformDefinition.SetFieldValue(TextureRelativePathFieldId, "cooked/imported/" + textureAssetId);
             platformDefinition.SetFieldValue(DoubleSidedFieldId, "false");
             platformDefinition.SetFieldValue(VertexColorModeFieldId, "ignore");
             platformDefinition.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
@@ -215,7 +212,6 @@ namespace DemoDisc.EditorTools {
         void ConfigureDsPlatform(GeneratedMaterialPlatformDefinition platformDefinition, string textureAssetId) {
             platformDefinition.SchemaId = DsMaterialSchemaId;
             platformDefinition.SetFieldValue(TextureIdFieldId, textureAssetId);
-            platformDefinition.SetFieldValue(TextureRelativePathFieldId, "cooked/imported/" + textureAssetId);
             platformDefinition.SetFieldValue(DoubleSidedFieldId, "false");
             platformDefinition.SetFieldValue(VertexColorModeFieldId, "ignore");
             platformDefinition.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
