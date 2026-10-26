@@ -134,16 +134,14 @@ namespace DemoDisc.Raytracing.tests {
 
         /// <summary>Builds validated compact triangle bounds and a unit geometric normal.</summary>
         static SoftwareTriangle MakeTriangle(float3 corner, float3 edge1, float3 edge2, int material) {
-            float3 p1 = corner + edge1;
-            float3 p2 = corner + edge2;
-            return new SoftwareTriangle(corner, edge1, edge2, float3.Normalize(float3.Cross(edge1, edge2)), material, (corner + p1 + p2) / 3f, float3.Min(corner, float3.Min(p1, p2)), float3.Max(corner, float3.Max(p1, p2)));
+            return new SoftwareTriangle(corner, edge1, edge2, float3.Normalize(float3.Cross(edge1, edge2)), material);
         }
 
         /// <summary>Compares analytic vectors with a tolerance suitable for native single-precision arithmetic.</summary>
         static void AssertNear(float3 expected, float3 actual) {
-            Assert.InRange(Math.Abs(expected.X - actual.X), 0f, 0.00002f);
-            Assert.InRange(Math.Abs(expected.Y - actual.Y), 0f, 0.00002f);
-            Assert.InRange(Math.Abs(expected.Z - actual.Z), 0f, 0.00002f);
+            Assert.InRange(Math.Abs((double)(expected.X - actual.X)), 0f, 0.00002f);
+            Assert.InRange(Math.Abs((double)(expected.Y - actual.Y)), 0f, 0.00002f);
+            Assert.InRange(Math.Abs((double)(expected.Z - actual.Z)), 0f, 0.00002f);
         }
     }
 }

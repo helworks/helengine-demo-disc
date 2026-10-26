@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using DemoDisc.rendering;
 using helengine;
 using DemoDisc.Raytracing;
@@ -22,24 +23,24 @@ namespace DemoDisc.Raytracing.tests {
         /// Ensures every supported platform selects the exact contract resolution and memory.
         /// </summary>
         [Theory]
-        [InlineData("ds", 256, 192, 49152, 589824)]
-        [InlineData("3ds", 320, 240, 76800, 921600)]
-        [InlineData("gamecube", 320, 240, 76800, 921600)]
-        [InlineData("ps2", 320, 240, 76800, 921600)]
-        [InlineData("psp", 320, 240, 76800, 921600)]
-        [InlineData("psvita", 320, 240, 76800, 921600)]
-        [InlineData("switch", 320, 240, 76800, 921600)]
-        [InlineData("wii", 320, 240, 76800, 921600)]
-        [InlineData("wiiu", 320, 240, 76800, 921600)]
-        [InlineData("windows", 320, 240, 76800, 921600)]
-        [InlineData("webgpu", 320, 240, 76800, 921600)]
-        public void Resolution_and_accumulator_bytes_match_contract(string platform, int width, int height, int pixels, long bytes) {
+        [InlineData("ds", 256, 192, 49152)]
+        [InlineData("3ds", 320, 240, 76800)]
+        [InlineData("gamecube", 320, 240, 76800)]
+        [InlineData("ps2", 320, 240, 76800)]
+        [InlineData("psp", 320, 240, 76800)]
+        [InlineData("psvita", 320, 240, 76800)]
+        [InlineData("switch", 320, 240, 76800)]
+        [InlineData("wii", 320, 240, 76800)]
+        [InlineData("wiiu", 320, 240, 76800)]
+        [InlineData("windows", 320, 240, 76800)]
+        [InlineData("webgpu", 320, 240, 76800)]
+        public void Resolution_and_accumulator_bytes_match_contract(string platform, int width, int height, int pixels) {
             SoftwareTraceResolution resolution = SoftwareTraceResolution.ForPlatform(platform);
 
             Assert.Equal(width, resolution.Width);
             Assert.Equal(height, resolution.Height);
             Assert.Equal(pixels, resolution.PixelCount);
-            Assert.Equal(bytes, resolution.AccumulatorBytes);
+            Assert.Equal((long)pixels * Unsafe.SizeOf<float3>(), resolution.AccumulatorBytes);
         }
 
         /// <summary>
@@ -61,7 +62,7 @@ namespace DemoDisc.Raytracing.tests {
             SoftwareTraceResolution resolution = new SoftwareTraceResolution(17, 9);
 
             Assert.Equal(153, resolution.PixelCount);
-            Assert.Equal(1836L, resolution.AccumulatorBytes);
+            Assert.Equal(153L * Unsafe.SizeOf<float3>(), resolution.AccumulatorBytes);
             Assert.Throws<ArgumentOutOfRangeException>(() => new SoftwareTraceResolution(0, 9));
             Assert.Throws<ArgumentOutOfRangeException>(() => new SoftwareTraceResolution(-1, 9));
             Assert.Throws<ArgumentOutOfRangeException>(() => new SoftwareTraceResolution(int.MaxValue, int.MaxValue));
@@ -418,10 +419,10 @@ namespace DemoDisc.Raytracing.tests {
             SoftwareRay nextPass = fixture.Tracer.CreateCameraRay(4, 4, 1);
 
             Assert.True(IsFinite(center.Direction));
-            Assert.InRange(center.Direction.Length(), 0.9998f, 1.0002f);
+            Assert.InRange((double)center.Direction.Length(), 0.9998f, 1.0002f);
             Assert.True(float3.Dot(center.Direction, CanonicalCamera().Forward) > 0.99f);
             Assert.True(top.Direction.Y > bottom.Direction.Y);
-            Assert.NotEqual(BitConverter.SingleToInt32Bits(center.Direction.X), BitConverter.SingleToInt32Bits(nextPass.Direction.X));
+            Assert.NotEqual(BitConverter.SingleToInt32Bits((float)center.Direction.X), BitConverter.SingleToInt32Bits((float)nextPass.Direction.X));
         }
 
         /// <summary>
@@ -515,13 +516,8 @@ namespace DemoDisc.Raytracing.tests {
         /// <param name="materialIndex">Material index.</param>
         /// <returns>A compact triangle.</returns>
         static SoftwareTriangle MakeTriangle(float3 p0, float3 edge1, float3 edge2, int materialIndex) {
-            float3 p1 = p0 + edge1;
-            float3 p2 = p0 + edge2;
             float3 normal = float3.Normalize(float3.Cross(edge1, edge2));
-            float3 centroid = (p0 + p1 + p2) / 3f;
-            float3 minimum = float3.Min(p0, float3.Min(p1, p2));
-            float3 maximum = float3.Max(p0, float3.Max(p1, p2));
-            return new SoftwareTriangle(p0, edge1, edge2, normal, materialIndex, centroid, minimum, maximum);
+            return new SoftwareTriangle(p0, edge1, edge2, normal, materialIndex);
         }
 
         /// <summary>
@@ -545,7 +541,7 @@ namespace DemoDisc.Raytracing.tests {
         /// <param name="value">Vector to inspect.</param>
         /// <returns>True when all components are finite.</returns>
         static bool IsFinite(float3 value) {
-            return float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+            return float.IsFinite((float)value.X) && float.IsFinite((float)value.Y) && float.IsFinite((float)value.Z);
         }
 
         /// <summary>

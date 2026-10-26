@@ -26,7 +26,7 @@ namespace DemoDisc.Raytracing {
         RuntimeTexture presentationTexture;
         [NativeOwnedMember]
         SoftwareTraceScene scene;
-        [NativeOwnedMember]
+        // Borrowed first mesh BVH, retained only for observation; the scene owns all mesh acceleration.
         SoftwareBvh bvh;
         [NativeOwnedMember]
         SoftwarePathTracer tracer;
@@ -90,7 +90,7 @@ namespace DemoDisc.Raytracing {
         /// Performs synchronous staged initialization and rolls back every resource on any failure.
         /// </summary>
         /// <param name="sceneRoots">Authored roots to recursively flatten.</param>
-        /// <param name="modelSource">Owned CPU-readable model source.</param>
+        /// <param name="modelSource">Borrowed synchronous source that produces owned CPU-readable models.</param>
         /// <param name="resolution">Exact output resolution.</param>
         /// <param name="camera">Validated authored camera basis.</param>
         /// <param name="exposure">Positive tone-mapping exposure.</param>
@@ -157,9 +157,9 @@ namespace DemoDisc.Raytracing {
                 if (CancelDisposedInitialization()) return false;
 
                 state = SoftwarePathTraceSessionState.BuildingBvh;
-                NativeOwnership.DisposeAndRelease(ref bvh);
-                bvh = SoftwareBvh.Build(scene.Triangles);
-                long bvhBytes = checked(((long)bvh.Nodes.Length * 32L) + ((long)bvh.TriangleOrder.Length * 4L));
+                bvh = null;
+                bvh = scene.MeshBvhs[0];
+                long bvhBytes = 0; // All shared mesh acceleration is included in the scene payload.
                 ObservePeak(checked(displayBytes + scene.SteadyStateOwnedBytes + bvhBytes));
                 if (CancelDisposedInitialization()) return false;
 
@@ -169,7 +169,7 @@ namespace DemoDisc.Raytracing {
                 if (CancelDisposedInitialization()) return false;
 
                 state = SoftwarePathTraceSessionState.AllocatingProgressiveBuffers;
-                SoftwarePathTracer initializingTracer = new SoftwarePathTracer(scene.Triangles, scene.Materials, scene.AreaLight, bvh, traversalStack);
+                SoftwarePathTracer initializingTracer = new SoftwarePathTracer(scene, traversalStack);
                 try {
 #if !HELENGINE_CODEGEN_FATAL_ONLY
                     SetPreparingTracer(initializingTracer);
@@ -276,7 +276,7 @@ namespace DemoDisc.Raytracing {
         public void Dispose() {
             CleanupOwnedResources();
             NativeOwnership.DisposeAndRelease(ref tracer);
-            NativeOwnership.DisposeAndRelease(ref bvh);
+            bvh = null;
             NativeOwnership.Release(ref traversalStack);
             NativeOwnership.DisposeAndRelease(ref scene);
             state = SoftwarePathTraceSessionState.Disposed;
@@ -366,7 +366,7 @@ namespace DemoDisc.Raytracing {
         void CleanupOwnedResources() {
             steadyStateOwnedBytes = 0L;
             NativeOwnership.DisposeAndRelease(ref tracer);
-            NativeOwnership.DisposeAndRelease(ref bvh);
+            bvh = null;
             NativeOwnership.Release(ref traversalStack);
             NativeOwnership.DisposeAndRelease(ref scene);
 
@@ -591,15 +591,21 @@ namespace DemoDisc.Raytracing {
                     VerticalFieldOfViewDegrees);
                 List<Entity> sceneRoots = new List<Entity>();
                 sceneRoots.Add(Parent);
-                bool prepared = session.TryInitialize(
-                    sceneRoots,
-                    new ContentSoftwareModelAssetSource(OwnerCore.ContentManager),
-                    resolution,
-                    camera,
-                    Exposure,
-                    null,
-                    OwnerCore.PlatformInfo.Name,
-                    Ps1ImageBufferBudgetBytes);
+                ContentSoftwareModelAssetSource modelSource = new ContentSoftwareModelAssetSource(OwnerCore.ContentManager);
+                bool prepared;
+                try {
+                    prepared = session.TryInitialize(
+                        sceneRoots,
+                        modelSource,
+                        resolution,
+                        camera,
+                        Exposure,
+                        null,
+                        OwnerCore.PlatformInfo.Name,
+                        Ps1ImageBufferBudgetBytes);
+                } finally {
+                    NativeOwnership.Release(ref modelSource);
+                }
                 if (!prepared) {
                     HandleInitializationFailure();
                     base.ComponentInitialized(entity);

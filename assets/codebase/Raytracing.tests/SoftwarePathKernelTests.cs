@@ -380,13 +380,8 @@ namespace DemoDisc.Raytracing.tests {
         /// <param name="materialIndex">Material index.</param>
         /// <returns>A compact triangle.</returns>
         static SoftwareTriangle MakeTriangle(float3 p0, float3 edge1, float3 edge2, int materialIndex) {
-            float3 p1 = p0 + edge1;
-            float3 p2 = p0 + edge2;
             float3 normal = float3.Normalize(float3.Cross(edge1, edge2));
-            float3 centroid = (p0 + p1 + p2) / 3f;
-            float3 minimum = float3.Min(p0, float3.Min(p1, p2));
-            float3 maximum = float3.Max(p0, float3.Max(p1, p2));
-            return new SoftwareTriangle(p0, edge1, edge2, normal, materialIndex, centroid, minimum, maximum);
+            return new SoftwareTriangle(p0, edge1, edge2, normal, materialIndex);
         }
 
         /// <summary>
@@ -395,7 +390,7 @@ namespace DemoDisc.Raytracing.tests {
         /// <param name="value">Vector to inspect.</param>
         /// <returns>True when every component is finite.</returns>
         static bool IsFinite(float3 value) {
-            return float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+            return float.IsFinite((float)value.X) && float.IsFinite((float)value.Y) && float.IsFinite((float)value.Z);
         }
     }
 }

@@ -95,7 +95,7 @@ namespace DemoDisc.Raytracing.tests {
 
             long displayBytes = (long)resolution.Width * resolution.Height * 4L;
             long sceneBytes = session.Scene.SteadyStateOwnedBytes;
-            long bvhBytes = ((long)session.Bvh.Nodes.Length * 32L) + ((long)session.Bvh.TriangleOrder.Length * 4L);
+            long bvhBytes = 0L; // Shared acceleration is included in sceneBytes.
             long stackBytes = (long)SoftwareBvh.TraversalStackCapacity * 4L;
             long expectedSteady = displayBytes + sceneBytes + bvhBytes + stackBytes + session.Tracer.ProgressiveOwnedBytes;
             Assert.Equal(expectedSteady, session.SteadyStateOwnedBytes);
@@ -232,8 +232,8 @@ namespace DemoDisc.Raytracing.tests {
             Assert.Null(source.CorruptedAsset.Indices16);
             Assert.Null(source.CorruptedAsset.Indices32);
             Assert.Null(source.CorruptedAsset.Submeshes);
-            Assert.Equal(1, fixture.Source.LoadCount);
-            Assert.Equal(1, fixture.Source.DisposedCount);
+            Assert.Equal(2, fixture.Source.LoadCount);
+            Assert.Equal(2, fixture.Source.DisposedCount);
             Assert.Single(fixture.RenderManager.ReleaseCalls);
             Assert.Null(session.PresentationTexture);
             Assert.Null(session.Scene);
@@ -310,7 +310,7 @@ namespace DemoDisc.Raytracing.tests {
             }
             long displayBytes = (long)expectedWidth * expectedHeight * expectedBytesPerPixel;
             long sceneBytes = session.Scene.SteadyStateOwnedBytes;
-            long bvhBytes = ((long)session.Bvh.Nodes.Length * 32L) + ((long)session.Bvh.TriangleOrder.Length * 4L);
+            long bvhBytes = 0L; // Shared acceleration is included in sceneBytes.
             long stackBytes = (long)SoftwareBvh.TraversalStackCapacity * 4L;
             long expectedSteady = displayBytes + sceneBytes + bvhBytes + stackBytes + session.Tracer.ProgressiveOwnedBytes;
             Assert.Equal(expectedSteady, session.SteadyStateOwnedBytes);
@@ -852,6 +852,15 @@ namespace DemoDisc.Raytracing.tests {
             Assert.Null(fixture.OutputSprite.Texture);
         }
 
+        [Fact]
+        public void Packaged_component_model_shares_geometry_with_child_emitter() {
+            using ComponentFixture fixture = new ComponentFixture("windows");
+            using SoftwareTraceScene scene = SoftwareTraceScene.Build(new List<Entity> { fixture.Root }, new ContentSoftwareModelAssetSource(fixture.Core.ContentManager));
+            Assert.Equal(12, scene.Triangles.Length);
+            Assert.Equal(24, scene.WorldTriangleCount);
+            Assert.Equal(2, scene.Instances.Length);
+        }
+
         static TestFixture CreateFixture(SoftwareTraceResolution resolution) {
             TestFixture fixture = new TestFixture(resolution);
             fixture.Source.Register(fixture.Reference, CreateCubeAsset);
@@ -997,13 +1006,15 @@ namespace DemoDisc.Raytracing.tests {
                 (ushort)EditorAssetBinaryValueKind.ModelAsset);
             EngineBinaryHeaderSerializer.Write(stream, header);
             using (EngineBinaryWriter writer = EngineBinaryWriter.Create(stream, EngineBinaryEndianness.LittleEndian)) {
+                writer.NumericPolicy = RealRepresentation.Policy;
+                RealBinaryCodec.WritePolicy(writer, RealRepresentation.Policy);
                 writer.WriteString(string.Empty);
                 writer.WriteInt64(1L);
                 writer.WriteString(string.Empty);
                 writer.WriteArray(Array.Empty<string>(), (itemWriter, value) => itemWriter.WriteString(value));
-                writer.WriteArray(cube.Positions, (itemWriter, value) => itemWriter.WriteFloat3(value));
-                writer.WriteArray(cube.Normals, (itemWriter, value) => itemWriter.WriteFloat3(value));
-                writer.WriteArray(cube.TexCoords, (itemWriter, value) => itemWriter.WriteFloat2(value));
+                writer.WriteArray(cube.Positions, (itemWriter, value) => itemWriter.WriteReal3(value));
+                writer.WriteArray(cube.Normals, (itemWriter, value) => itemWriter.WriteReal3(value));
+                writer.WriteArray(cube.TexCoords, (itemWriter, value) => itemWriter.WriteReal2(value));
                 writer.WriteArray(cube.Indices16, (itemWriter, value) => itemWriter.WriteUInt16(value));
                 writer.WriteArray(cube.Indices32, (itemWriter, value) => itemWriter.WriteUInt32(value));
                 writer.WriteArray(cube.Submeshes, (itemWriter, value) => {

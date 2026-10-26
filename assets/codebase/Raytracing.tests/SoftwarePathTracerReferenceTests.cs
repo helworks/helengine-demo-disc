@@ -142,7 +142,7 @@ namespace DemoDisc.Raytracing.tests {
             Assert.Equal(10f, fixture.Materials[3].Emission.Z);
 
             float3 cross = float3.Cross(fixture.Light.Edge1, fixture.Light.Edge2);
-            float area = (float)Math.Sqrt((cross.X * cross.X) + (cross.Y * cross.Y) + (cross.Z * cross.Z));
+            float area = (float)Math.Sqrt((double)((cross.X * cross.X) + (cross.Y * cross.Y) + (cross.Z * cross.Z)));
             Assert.InRange(area, 0.48999f, 0.49001f);
             Assert.True(float3.Dot(cross, fixture.Light.InwardNormal) > 0f);
         }
@@ -248,9 +248,9 @@ namespace DemoDisc.Raytracing.tests {
         static void AssertBitwiseEqual(float3[] first, float3[] second) {
             Assert.Equal(first.Length, second.Length);
             for (int index = 0; index < first.Length; index++) {
-                Assert.Equal(BitConverter.SingleToInt32Bits(first[index].X), BitConverter.SingleToInt32Bits(second[index].X));
-                Assert.Equal(BitConverter.SingleToInt32Bits(first[index].Y), BitConverter.SingleToInt32Bits(second[index].Y));
-                Assert.Equal(BitConverter.SingleToInt32Bits(first[index].Z), BitConverter.SingleToInt32Bits(second[index].Z));
+                Assert.Equal(BitConverter.SingleToInt32Bits((float)first[index].X), BitConverter.SingleToInt32Bits((float)second[index].X));
+                Assert.Equal(BitConverter.SingleToInt32Bits((float)first[index].Y), BitConverter.SingleToInt32Bits((float)second[index].Y));
+                Assert.Equal(BitConverter.SingleToInt32Bits((float)first[index].Z), BitConverter.SingleToInt32Bits((float)second[index].Z));
             }
         }
 
@@ -286,7 +286,7 @@ namespace DemoDisc.Raytracing.tests {
             for (int row = y; row < y + height; row++) {
                 for (int column = x; column < x + width; column++) {
                     float3 value = accumulation[(row * Width) + column] / SamplesPerPixel;
-                    sum += redFirst ? value.X - value.Y : value.Y - value.X;
+                    sum += (float)(redFirst ? value.X - value.Y : value.Y - value.X);
                 }
             }
             return sum / (width * height);
@@ -296,7 +296,7 @@ namespace DemoDisc.Raytracing.tests {
         /// Returns CIE-style luminance for linear RGB values.
         /// </summary>
         static float Luminance(float3 value) {
-            return (value.X * 0.2126f) + (value.Y * 0.7152f) + (value.Z * 0.0722f);
+            return (float)((value.X * 0.2126f) + (value.Y * 0.7152f) + (value.Z * 0.0722f));
         }
 
         /// <summary>
@@ -362,29 +362,24 @@ namespace DemoDisc.Raytracing.tests {
         /// Computes all compact fields for one triangle.
         /// </summary>
         static SoftwareTriangle MakeTriangle(float3 p0, float3 edge1, float3 edge2, int materialIndex) {
-            float3 p1 = p0 + edge1;
-            float3 p2 = p0 + edge2;
             float3 normal = float3.Normalize(float3.Cross(edge1, edge2));
-            float3 centroid = (p0 + p1 + p2) / 3f;
-            float3 minimum = float3.Min(p0, float3.Min(p1, p2));
-            float3 maximum = float3.Max(p0, float3.Max(p1, p2));
-            return new SoftwareTriangle(p0, edge1, edge2, normal, materialIndex, centroid, minimum, maximum);
+            return new SoftwareTriangle(p0, edge1, edge2, normal, materialIndex);
         }
 
         /// <summary>
         /// Compares vectors component-wise within a fixture tolerance.
         /// </summary>
         static void AssertNear(float3 actual, float3 expected, float tolerance) {
-            Assert.InRange(actual.X, expected.X - tolerance, expected.X + tolerance);
-            Assert.InRange(actual.Y, expected.Y - tolerance, expected.Y + tolerance);
-            Assert.InRange(actual.Z, expected.Z - tolerance, expected.Z + tolerance);
+            Assert.InRange((double)actual.X, (double)(expected.X - tolerance), (double)(expected.X + tolerance));
+            Assert.InRange((double)actual.Y, (double)(expected.Y - tolerance), (double)(expected.Y + tolerance));
+            Assert.InRange((double)actual.Z, (double)(expected.Z - tolerance), (double)(expected.Z + tolerance));
         }
 
         /// <summary>
         /// Tests all color channels for finite values.
         /// </summary>
         static bool IsFinite(float3 value) {
-            return float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+            return float.IsFinite((float)value.X) && float.IsFinite((float)value.Y) && float.IsFinite((float)value.Z);
         }
 
         /// <summary>

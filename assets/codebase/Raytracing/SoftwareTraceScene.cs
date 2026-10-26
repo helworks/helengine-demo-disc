@@ -50,13 +50,19 @@ namespace DemoDisc.Raytracing {
     }
 
     /// <summary>
-    /// Stores one compact transformed triangle for CPU ray intersection.
+    /// Stores one compact triangle in the coordinate space selected by its owner.
     /// </summary>
     public readonly struct SoftwareTriangle {
         /// <summary>
-        /// Explicit owned bytes for one compact triangle element.
+        /// Stored payload including native alignment at the selected Real width; 52 bytes at binary32.
         /// </summary>
-        public const int OwnedBytes = 88;
+        public static int OwnedBytes {
+            get {
+                int scalarBytes = RealRepresentation.StorageBits / 8;
+                int alignment = Math.Max(4, scalarBytes);
+                return ((12 * scalarBytes + 4 + alignment - 1) / alignment) * alignment;
+            }
+        }
 
         /// <summary>
         /// Gets the first transformed triangle corner.
@@ -86,17 +92,27 @@ namespace DemoDisc.Raytracing {
         /// <summary>
         /// Gets the transformed triangle centroid.
         /// </summary>
-        public float3 Centroid { get; }
+        public float3 Centroid { get { return P0 + (Edge1 / 3f + Edge2 / 3f); } }
 
         /// <summary>
         /// Gets the transformed triangle minimum bounds.
         /// </summary>
-        public float3 BoundsMin { get; }
+        public float3 BoundsMin {
+            get {
+                float3 value = float3.Min(P0, float3.Min(P0 + Edge1, P0 + Edge2));
+                return new float3(ExpandBound(value.X, false), ExpandBound(value.Y, false), ExpandBound(value.Z, false));
+            }
+        }
 
         /// <summary>
         /// Gets the transformed triangle maximum bounds.
         /// </summary>
-        public float3 BoundsMax { get; }
+        public float3 BoundsMax {
+            get {
+                float3 value = float3.Max(P0, float3.Max(P0 + Edge1, P0 + Edge2));
+                return new float3(ExpandBound(value.X, true), ExpandBound(value.Y, true), ExpandBound(value.Z, true));
+            }
+        }
 
         /// <summary>
         /// Initializes one compact triangle.
@@ -106,18 +122,45 @@ namespace DemoDisc.Raytracing {
         /// <param name="edge2">Second transformed edge.</param>
         /// <param name="geometricNormal">Normalized geometric normal.</param>
         /// <param name="materialIndex">Flattened material index.</param>
-        /// <param name="centroid">Triangle centroid.</param>
-        /// <param name="boundsMin">Triangle minimum bounds.</param>
-        /// <param name="boundsMax">Triangle maximum bounds.</param>
-        public SoftwareTriangle(float3 p0, float3 edge1, float3 edge2, float3 geometricNormal, int materialIndex, float3 centroid, float3 boundsMin, float3 boundsMax) {
+        public SoftwareTriangle(float3 p0, float3 edge1, float3 edge2, float3 geometricNormal, int materialIndex) {
             P0 = p0;
             Edge1 = edge1;
             Edge2 = edge2;
             GeometricNormal = geometricNormal;
             MaterialIndex = materialIndex;
-            Centroid = centroid;
-            BoundsMin = boundsMin;
-            BoundsMax = boundsMax;
+        }
+
+        /// <summary>Encloses endpoint-addition rounding by one stored ULP without changing ray geometry.
+        /// Finite extrema saturate at their format's maximum; genuinely non-finite geometry remains invalid.
+        /// Only derived initialization metadata calls this helper; no persistent cache or per-ray work is added.</summary>
+        /// <param name="value">Rounded finite endpoint extremum, or an invalid value left for normal validation.</param>
+        /// <param name="upper">Whether the bound must move toward positive infinity.</param>
+        /// <returns>The adjacent outward stored value, saturated to keep finite extrema finite.</returns>
+        static Real ExpandBound(Real value, bool upper) {
+            int storageBits = RealRepresentation.StorageBits;
+            if (storageBits == 64) {
+                double number = (double)value;
+                if (!double.IsFinite(number)) return value;
+                long bits = number == 0d
+                    ? (upper ? 1L : long.MinValue + 1L)
+                    : BitConverter.DoubleToInt64Bits(number) + ((number > 0d) == upper ? 1L : -1L);
+                double expanded = BitConverter.Int64BitsToDouble(bits);
+                return double.IsFinite(expanded) ? (Real)expanded : value;
+            }
+            float single = (float)value;
+            if (!float.IsFinite(single)) return value;
+            if (storageBits == 16) {
+                int bits = value == 0f
+                    ? (upper ? 1 : 0x8001)
+                    : Binary16Codec.Encode((double)value) + ((value > 0f) == upper ? 1 : -1);
+                float expanded = Binary16Codec.Decode((ushort)bits);
+                return float.IsFinite(expanded) ? (Real)expanded : value;
+            }
+            int singleBits = single == 0f
+                ? (upper ? 1 : int.MinValue + 1)
+                : BitConverter.SingleToInt32Bits(single) + ((single > 0f) == upper ? 1 : -1);
+            float result = BitConverter.Int32BitsToSingle(singleBits);
+            return float.IsFinite(result) ? (Real)result : value;
         }
     }
 
@@ -245,21 +288,62 @@ namespace DemoDisc.Raytracing {
         }
     }
 
+    /// <summary>One affine placement of shared local geometry; no per-instance triangle copy.</summary>
+    public readonly struct SoftwareGeometryInstance {
+        public readonly float4x4 World;
+        public readonly float4x4 Inverse;
+        public readonly SoftwareBounds Bounds;
+        public readonly int MeshIndex;
+        public readonly int TriangleOffset;
+        public readonly int TriangleCount;
+        public readonly int WorldTriangleOffset;
+        public readonly int MaterialOffset;
+        public readonly Real Determinant;
+        // Two full affine matrices (32), bounds (6), determinant (1), five Int32 indices.
+        public static int OwnedBytes {
+            get {
+                int scalar = RealRepresentation.StorageBits / 8;
+                int align = Math.Max(4, scalar);
+                return ((39 * scalar + 20 + align - 1) / align) * align;
+            }
+        }
+        public SoftwareGeometryInstance(float4x4 world, float4x4 inverse, SoftwareBounds bounds, int meshIndex, int triangleOffset, int triangleCount, int worldTriangleOffset, int materialOffset, Real determinant) {
+            World = world;
+            Inverse = inverse;
+            Bounds = bounds;
+            MeshIndex = meshIndex;
+            TriangleOffset = triangleOffset;
+            TriangleCount = triangleCount;
+            WorldTriangleOffset = worldTriangleOffset;
+            MaterialOffset = materialOffset;
+            Determinant = determinant;
+        }
+    }
+
     /// <summary>
-    /// Owns compact transformed geometry, compact materials, and exactly one rectangular area emitter.
+    /// Owns unique local mesh geometry, per-instance transforms/materials, shared mesh acceleration and one rectangular emitter.
     /// </summary>
     public sealed class SoftwareTraceScene : IDisposable {
         /// <summary>Owns the compact triangle array independently of borrowed model components and entity roots.</summary>
         [NativeOwnedMember]
         SoftwareTriangle[] TrianglesValue;
 
-        /// <summary>Owns compact material values produced by scene flattening.</summary>
+        /// <summary>Owns compact per-instance material values.</summary>
         [NativeOwnedMember]
         SoftwareMaterialData[] MaterialsValue;
+        [NativeOwnedMember]
+        SoftwareGeometryInstance[] InstancesValue;
+        [NativeOwnedMember]
+        SoftwareBvh[] MeshBvhsValue;
+        public SoftwareGeometryInstance[] Instances => InstancesValue ?? Array.Empty<SoftwareGeometryInstance>();
+        public SoftwareBvh[] MeshBvhs => MeshBvhsValue ?? Array.Empty<SoftwareBvh>();
+        public int WorldTriangleCount { get; private set; }
+        public long AccelerationOwnedBytes { get; private set; }
+
         /// <summary>
         /// Explicit owned bytes for one compact triangle element.
         /// </summary>
-        public const int SoftwareTriangleBytes = SoftwareTriangle.OwnedBytes;
+        public static int SoftwareTriangleBytes { get { return SoftwareTriangle.OwnedBytes; } }
 
         /// <summary>
         /// Explicit owned bytes for one compact material element.
@@ -277,7 +361,7 @@ namespace DemoDisc.Raytracing {
         const float GeometryTolerance = 0.0001f;
 
         /// <summary>
-        /// Stores compact transformed triangles.
+        /// Borrows the immutable local triangles stored once per unique mesh, in first-seen group order.
         /// </summary>
         public SoftwareTriangle[] Triangles => TrianglesValue ?? Array.Empty<SoftwareTriangle>();
 
@@ -297,7 +381,10 @@ namespace DemoDisc.Raytracing {
         public long SteadyStateOwnedBytes { get; }
 
         /// <summary>
-        /// Gets the peak owned bytes observed while raw assets were converted.
+        /// Estimates the maximum concurrent payload of retained raw arrays, final compact arrays,
+        /// validation indices and area-light candidate points during this scene's construction.
+        /// Includes descriptors and mesh BVH arrays. Excludes object/allocator overhead, traversal containers, content caches and renderer/session
+        /// allocations. This scoped payload estimate is not a measurement of total heap usage.
         /// </summary>
         public long InitializationPeakOwnedBytes { get; }
 
@@ -305,7 +392,8 @@ namespace DemoDisc.Raytracing {
         /// Initializes one software trace scene from entities and an owned-asset source.
         /// </summary>
         /// <param name="entities">Entities whose attached software model components are consumed.</param>
-        /// <param name="source">Source that returns owned raw model assets.</param>
+        /// <param name="source">Source that returns owned raw model assets. Unique groups load in first-seen
+        /// order before validation; with multiple invalid inputs, a later load failure precedes earlier model validation.</param>
         public SoftwareTraceScene(List<Entity> entities, ISoftwareModelAssetSource source) {
             if (entities == null) {
                 throw new ArgumentNullException(nameof(entities));
@@ -322,58 +410,110 @@ namespace DemoDisc.Raytracing {
                 throw new InvalidOperationException("Software trace scenes require at least one SoftwareModelComponent.");
             }
 
-            List<ModelGroup> groups = CreateStableGroups(instances);
-            List<SoftwareTriangle> triangles = new List<SoftwareTriangle>();
-            List<SoftwareMaterialData> materials = new List<SoftwareMaterialData>();
-            List<EmitterInstance> emitterInstances = new List<EmitterInstance>();
-            int emissiveComponentCount = 0;
-            long peakRawOwnedBytes = 0;
-
-            for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++) {
-                ModelGroup group = groups[groupIndex];
-                ModelAsset owned = source.LoadOwned(group.Reference);
-                try {
-                    ValidateModelAsset(owned, group);
-                    long rawOwnedBytes = ComputeRawOwnedBytes(owned);
-                    if (rawOwnedBytes > peakRawOwnedBytes) {
-                        peakRawOwnedBytes = rawOwnedBytes;
-                    }
-
-                    for (int instanceIndex = 0; instanceIndex < group.Instances.Count; instanceIndex++) {
-                        ModelInstance instance = group.Instances[instanceIndex];
-                        int materialOffset = materials.Count;
-                        AppendMaterials(instance.Component, materials, out bool isEmissive);
-                        if (isEmissive) {
-                            emissiveComponentCount++;
-                        }
-
-                        int triangleOffset = triangles.Count;
-                        AppendTriangles(owned, instance, materialOffset, triangles);
-                        if (isEmissive) {
-                            emitterInstances.Add(new EmitterInstance(triangleOffset, triangles.Count - triangleOffset));
-                        }
-                    }
-                } finally {
+            List<ModelGroup> groups = CreateStableGroups(instances, source);
+            try {
+                int triangleCount = 0;
+                int materialCount = 0;
+                long retainedRawOwnedBytes = 0;
+                for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++) {
+                    ModelAsset owned = groups[groupIndex].OwnedAsset;
                     if (owned != null) {
-                        owned.Dispose();
+                        retainedRawOwnedBytes += ComputeRawOwnedBytes(owned);
                     }
                 }
-            }
+                long peakPayloadBytes = retainedRawOwnedBytes;
+                for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++) {
+                    ModelGroup group = groups[groupIndex];
+                    ModelAsset owned = group.OwnedAsset;
+                    ValidateModelAsset(owned, group);
+                    int indexCount = owned.Indices16 != null && owned.Indices16.Length > 0 ? owned.Indices16.Length : owned.Indices32.Length;
+                    triangleCount = CountInstanceElements(triangleCount, indexCount / 3, 1);
+                    materialCount = CountInstanceElements(materialCount, owned.Submeshes.Length, group.Instances.Count);
+                    peakPayloadBytes = Math.Max(peakPayloadBytes, retainedRawOwnedBytes + (long)indexCount * 4);
+                }
 
-            if (emissiveComponentCount != 1) {
-                throw new InvalidOperationException($"Software trace scenes require exactly one emissive SoftwareModelComponent; found {emissiveComponentCount}.");
-            }
-            if (emitterInstances.Count != 1) {
-                throw new InvalidOperationException("Software trace scenes require exactly one emissive component instance.");
-            }
+                SoftwareTriangle[] triangles = new SoftwareTriangle[triangleCount];
+                SoftwareGeometryInstance[] geometryInstances = new SoftwareGeometryInstance[instances.Count];
+                SoftwareBvh[] meshBvhs = new SoftwareBvh[groups.Count];
+                SoftwareMaterialData[] materials = new SoftwareMaterialData[materialCount];
+                try {
+                    long compactArrayBytes = (long)triangleCount * SoftwareTriangleBytes + (long)materialCount * SoftwareMaterialDataBytes
+                        + (long)geometryInstances.Length * SoftwareGeometryInstance.OwnedBytes
+                        + (long)meshBvhs.Length * System.Runtime.CompilerServices.Unsafe.SizeOf<IntPtr>();
+                    int instanceCursor = 0;
+                    int worldTriangleCursor = 0;
+                    int emitterIndex = -1;
+                    peakPayloadBytes = Math.Max(peakPayloadBytes, retainedRawOwnedBytes + compactArrayBytes);
+                    int triangleCursor = 0;
+                    int materialCursor = 0;
+                    int emissiveComponentCount = 0;
+                    EmitterInstance emitter = default(EmitterInstance);
+                    for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++) {
+                        ModelGroup group = groups[groupIndex];
+                        ModelAsset owned = group.OwnedAsset;
+                        try {
+                            int triangleOffset = triangleCursor;
+                            EmitLocalTriangles(owned, triangles, ref triangleCursor);
+                            int meshTriangleCount = triangleCursor - triangleOffset;
+                            meshBvhs[groupIndex] = SoftwareBvh.BuildRange(triangles, triangleOffset, meshTriangleCount);
+                            AccelerationOwnedBytes += (long)meshBvhs[groupIndex].Nodes.Length * (6 * (RealRepresentation.StorageBits / 8) + 8)
+                                + (long)meshBvhs[groupIndex].TriangleOrder.Length * 4;
+                            for (int instanceIndex = 0; instanceIndex < group.Instances.Count; instanceIndex++) {
+                                ModelInstance instance = group.Instances[instanceIndex];
+                                int materialOffset = materialCursor;
+                                EmitMaterials(instance.Component, materials, ref materialCursor, out bool isEmissive);
+                                if (isEmissive) {
+                                    emissiveComponentCount++;
+                                }
 
-            NativeOwnership.Release(ref TrianglesValue);
-            TrianglesValue = triangles.ToArray();
-            NativeOwnership.Release(ref MaterialsValue);
-            MaterialsValue = materials.ToArray();
-            AreaLight = DeriveAreaLight(Triangles, Materials, emitterInstances[0]);
-            SteadyStateOwnedBytes = ((long)Triangles.Length * SoftwareTriangleBytes) + ((long)Materials.Length * SoftwareMaterialDataBytes) + SoftwareAreaLightBytes;
-            InitializationPeakOwnedBytes = SteadyStateOwnedBytes + peakRawOwnedBytes;
+                                geometryInstances[instanceCursor] = CreateGeometryInstance(instance.WorldTransform, triangles, triangleOffset, meshTriangleCount, groupIndex, materialOffset, worldTriangleCursor);
+                                worldTriangleCursor = CountInstanceElements(worldTriangleCursor, meshTriangleCount, 1);
+                                if (isEmissive) {
+                                    emitter = new EmitterInstance(worldTriangleCursor - meshTriangleCount, meshTriangleCount);
+                                    emitterIndex = instanceCursor;
+                                }
+                                instanceCursor++;
+                            }
+                        } finally {
+                            NativeOwnership.DisposeAndRelease(ref group.OwnedAsset);
+                        }
+                    }
+
+                    if (triangleCursor != triangleCount || materialCursor != materialCount) {
+                        throw new InvalidOperationException("Software trace scene emitted element counts differ from the validated counts.");
+                    }
+                    if (emissiveComponentCount != 1) {
+                        throw new InvalidOperationException($"Software trace scenes require exactly one emissive SoftwareModelComponent; found {emissiveComponentCount}.");
+                    }
+
+                    AreaLight = DeriveAreaLight(triangles, materials, geometryInstances, emitterIndex, emitter);
+                    WorldTriangleCount = worldTriangleCursor;
+                    SteadyStateOwnedBytes = compactArrayBytes + SoftwareAreaLightBytes + AccelerationOwnedBytes;
+                    peakPayloadBytes += AccelerationOwnedBytes;
+                    // TryCreateCandidate concurrently owns float3[3], [3], [4] and [4]. Those arrays
+                    // end before the final area-light value is created; raw models are already released.
+                    long candidatePointPayloadBytes = (3L + 3 + 4 + 4) * SoftwareTraceResolution.AccumulatorBytesPerPixel;
+                    InitializationPeakOwnedBytes = Math.Max(peakPayloadBytes, Math.Max(SteadyStateOwnedBytes, compactArrayBytes + AccelerationOwnedBytes + candidatePointPayloadBytes));
+                    NativeOwnership.Release(ref TrianglesValue);
+                    TrianglesValue = triangles;
+                    triangles = null;
+                    NativeOwnership.Release(ref MaterialsValue);
+                    MaterialsValue = materials;
+                    materials = null;
+                    InstancesValue = geometryInstances;
+                    geometryInstances = null;
+                    MeshBvhsValue = meshBvhs;
+                    meshBvhs = null;
+                } finally {
+                    // Published arrays have been explicitly disarmed; rollback owns only non-null locals.
+                    NativeOwnership.DisposeItemsAndRelease(ref meshBvhs);
+                    NativeOwnership.Release(ref geometryInstances);
+                    NativeOwnership.Release(ref materials);
+                    NativeOwnership.Release(ref triangles);
+                }
+            } finally {
+                DisposeGroupContainers(groups);
+            }
         }
 
         /// <summary>
@@ -400,6 +540,8 @@ namespace DemoDisc.Raytracing {
 
         /// <summary>Releases compact arrays exactly once; source entities, model components and loaded raw-model aliases remain outside this owner.</summary>
         public void Dispose() {
+            NativeOwnership.DisposeItemsAndRelease(ref MeshBvhsValue);
+            NativeOwnership.Release(ref InstancesValue);
             NativeOwnership.Release(ref TrianglesValue);
             NativeOwnership.Release(ref MaterialsValue);
         }
@@ -438,29 +580,50 @@ namespace DemoDisc.Raytracing {
         /// Groups instances by stable source/provider/asset/path identity in first-seen order.
         /// </summary>
         /// <param name="instances">Instances to group.</param>
-        /// <returns>Stable ordered groups.</returns>
-        static List<ModelGroup> CreateStableGroups(List<ModelInstance> instances) {
+        /// <param name="source">Borrowed source loaded once for each new group; never retained.</param>
+        /// <returns>Stable ordered groups retaining their unique raw models before validation.</returns>
+        static List<ModelGroup> CreateStableGroups(List<ModelInstance> instances, [NativeNoEscape] ISoftwareModelAssetSource source) {
             List<ModelGroup> groups = new List<ModelGroup>();
-            for (int instanceIndex = 0; instanceIndex < instances.Count; instanceIndex++) {
-                ModelInstance instance = instances[instanceIndex];
-                SceneAssetReference reference = instance.Component.ModelReference;
-                int matchingGroupIndex = -1;
-                for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++) {
-                    if (groups[groupIndex].Matches(reference)) {
-                        matchingGroupIndex = groupIndex;
-                        break;
+            bool transferred = false;
+            try {
+                for (int instanceIndex = 0; instanceIndex < instances.Count; instanceIndex++) {
+                    ModelInstance instance = instances[instanceIndex];
+                    SceneAssetReference reference = instance.Component.ModelReference;
+                    int matchingGroupIndex = -1;
+                    for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++) {
+                        if (groups[groupIndex].Matches(reference)) {
+                            matchingGroupIndex = groupIndex;
+                            break;
+                        }
+                    }
+
+                    if (matchingGroupIndex < 0) {
+                        ModelGroup newGroup = new ModelGroup(reference, source);
+                        bool grouped = false;
+                        try {
+                            newGroup.Instances.Add(instance);
+                            groups.Add(newGroup);
+                            grouped = true;
+                        } finally {
+                            if (!grouped) newGroup.Dispose();
+                        }
+                    } else {
+                        groups[matchingGroupIndex].Instances.Add(instance);
                     }
                 }
-
-                if (matchingGroupIndex < 0) {
-                    ModelGroup newGroup = new ModelGroup(reference);
-                    newGroup.Instances.Add(instance);
-                    groups.Add(newGroup);
-                } else {
-                    groups[matchingGroupIndex].Instances.Add(instance);
-                }
+                transferred = true;
+            } finally {
+                if (!transferred) DisposeGroupContainers(groups);
             }
             return groups;
+        }
+
+        /// <summary>Releases each group's private borrowed-instance container before the owning group scope ends.</summary>
+        /// <param name="groups">Groups whose instances remain owned by the separate root instance list.</param>
+        static void DisposeGroupContainers([NativeNoEscape] List<ModelGroup> groups) {
+            for (int index = 0; index < groups.Count; index++) {
+                groups[index].Dispose();
+            }
         }
 
         /// <summary>
@@ -533,13 +696,27 @@ namespace DemoDisc.Raytracing {
             }
         }
 
+        /// <summary>Accumulates validated per-instance element counts without truncating the final array length.</summary>
+        /// <param name="current">Elements counted in previous groups.</param>
+        /// <param name="perInstance">Elements emitted by each instance in this group.</param>
+        /// <param name="instances">Number of instances sharing the validated model.</param>
+        /// <returns>The exact count representable by the existing array contract.</returns>
+        static int CountInstanceElements(int current, int perInstance, int instances) {
+            long total = (long)current + (long)perInstance * instances;
+            if (total > int.MaxValue) {
+                throw new InvalidOperationException("Software trace scene element count exceeds the supported array length.");
+            }
+            return (int)total;
+        }
+
         /// <summary>
-        /// Appends one instance's compact material values and reports whether it emits.
+        /// Emits one instance's compact material values and reports whether it emits.
         /// </summary>
         /// <param name="component">Authored component to flatten.</param>
-        /// <param name="materials">Destination material list.</param>
+        /// <param name="materials">Exact final material array.</param>
+        /// <param name="materialCursor">Receives the next unwritten material index.</param>
         /// <param name="isEmissive">Receives whether any material emits.</param>
-        static void AppendMaterials(SoftwareModelComponent component, List<SoftwareMaterialData> materials, out bool isEmissive) {
+        static void EmitMaterials(SoftwareModelComponent component, SoftwareMaterialData[] materials, ref int materialCursor, out bool isEmissive) {
             isEmissive = false;
             if (component.Scattering == null || (component.Scattering.Length != 0 && component.Scattering.Length != component.Materials.Length)) {
                 throw new InvalidOperationException("SoftwareModelComponent.Scattering must be empty or match the Materials array length.");
@@ -558,7 +735,10 @@ namespace DemoDisc.Raytracing {
                     compact = new SoftwareMaterialData(material.DiffuseColor, emission, scattering.Kind, scattering.ReflectionColor, scattering.IndexOfRefraction);
                 }
                 SoftwareSpecularScattering.ValidateMaterial(compact);
-                materials.Add(compact);
+                if (materialCursor >= materials.Length) {
+                    throw new InvalidOperationException("Software trace scene material emission exceeds the validated count.");
+                }
+                materials[materialCursor++] = compact;
                 if (material.EmissionStrength > 0f && emission.LengthSquared() > GeometryTolerance * GeometryTolerance) {
                     isEmissive = true;
                 }
@@ -566,36 +746,161 @@ namespace DemoDisc.Raytracing {
         }
 
         /// <summary>
-        /// Appends all transformed triangles for one validated instance.
+        /// Emits local triangles once per unique asset, retaining submesh/index order.
         /// </summary>
         /// <param name="asset">Validated raw model.</param>
-        /// <param name="instance">Instance transform and materials.</param>
-        /// <param name="materialOffset">Offset into compact material data.</param>
-        /// <param name="triangles">Destination triangle list.</param>
-        static void AppendTriangles(ModelAsset asset, ModelInstance instance, int materialOffset, List<SoftwareTriangle> triangles) {
-            bool hasIndices16 = asset.Indices16 != null && asset.Indices16.Length > 0;
-            for (int submeshIndex = 0; submeshIndex < asset.Submeshes.Length; submeshIndex++) {
-                ModelSubmeshAsset submesh = asset.Submeshes[submeshIndex];
-                for (int index = submesh.IndexStart; index < submesh.IndexStart + submesh.IndexCount; index += 3) {
-                    uint index0 = hasIndices16 ? asset.Indices16[index] : asset.Indices32[index];
-                    uint index1 = hasIndices16 ? asset.Indices16[index + 1] : asset.Indices32[index + 1];
-                    uint index2 = hasIndices16 ? asset.Indices16[index + 2] : asset.Indices32[index + 2];
-                    float3 p0 = TransformPoint(asset.Positions[index0], instance.WorldTransform);
-                    float3 p1 = TransformPoint(asset.Positions[index1], instance.WorldTransform);
-                    float3 p2 = TransformPoint(asset.Positions[index2], instance.WorldTransform);
-                    float3 edge1 = p1 - p0;
-                    float3 edge2 = p2 - p0;
-                    float3 cross = float3.Cross(edge1, edge2);
-                    if (cross.LengthSquared() <= GeometryTolerance * GeometryTolerance) {
-                        throw new InvalidOperationException($"ModelAsset triangle at index {index} is degenerate after WorldTransformMatrix.");
-                    }
-                    float3 normal = float3.Normalize(cross);
-                    float3 centroid = (p0 + p1 + p2) / 3f;
-                    float3 boundsMin = float3.Min(p0, float3.Min(p1, p2));
-                    float3 boundsMax = float3.Max(p0, float3.Max(p1, p2));
-                    triangles.Add(new SoftwareTriangle(p0, edge1, edge2, normal, materialOffset + submeshIndex, centroid, boundsMin, boundsMax));
+        /// <param name="triangles">Exact final triangle array.</param>
+        /// <param name="triangleCursor">Receives the next unwritten triangle index.</param>
+        static void EmitLocalTriangles([NativeNoEscape] ModelAsset asset, [NativeNoEscape] SoftwareTriangle[] triangles, ref int triangleCursor) {
+            bool sixteen = asset.Indices16 != null && asset.Indices16.Length > 0;
+            for (int submesh = 0; submesh < asset.Submeshes.Length; submesh++) {
+                ModelSubmeshAsset range = asset.Submeshes[submesh];
+                for (int index = range.IndexStart; index < range.IndexStart + range.IndexCount; index += 3) {
+                    float3 p0 = asset.Positions[sixteen ? asset.Indices16[index] : asset.Indices32[index]];
+                    float3 e1 = asset.Positions[sixteen ? asset.Indices16[index + 1] : asset.Indices32[index + 1]] - p0;
+                    float3 e2 = asset.Positions[sixteen ? asset.Indices16[index + 2] : asset.Indices32[index + 2]] - p0;
+                    float3 cross = float3.Cross(e1, e2);
+                    if (!Finite(p0) || !Finite(e1) || !Finite(e2))
+                        throw new InvalidOperationException("ModelAsset local triangle values must be finite.");
+                    if (triangleCursor >= triangles.Length) throw new InvalidOperationException("Software trace scene triangle emission exceeds the validated count.");
+                    triangles[triangleCursor++] = new SoftwareTriangle(p0, e1, e2, StableNormal(e1, e2), submesh);
                 }
             }
+        }
+
+        static bool Finite(float3 value) { return RealEvaluation.IsFinite(value.X) && RealEvaluation.IsFinite(value.Y) && RealEvaluation.IsFinite(value.Z); }
+
+        /// <summary>Normalizes scaled edges/cross products so local area need not fit a squared-area scalar.</summary>
+        static float3 StableNormal(float3 first, float3 second) {
+            float3 firstAbs = float3.Abs(first);
+            Real firstScale = firstAbs.X > firstAbs.Y ? firstAbs.X : firstAbs.Y;
+            firstScale = firstScale > firstAbs.Z ? firstScale : firstAbs.Z;
+            float3 secondAbs = float3.Abs(second);
+            Real secondScale = secondAbs.X > secondAbs.Y ? secondAbs.X : secondAbs.Y;
+            secondScale = secondScale > secondAbs.Z ? secondScale : secondAbs.Z;
+            if (firstScale <= 0f || secondScale <= 0f) return float3.Zero;
+            float3 scaledFirst = new float3(first.X / firstScale, first.Y / firstScale, first.Z / firstScale);
+            float3 scaledSecond = new float3(second.X / secondScale, second.Y / secondScale, second.Z / secondScale);
+            float3 cross = float3.Cross(scaledFirst, scaledSecond);
+            return StableUnitVector(cross);
+        }
+
+        /// <summary>Normalizes a finite direction without requiring its original squared length to be representable.</summary>
+        static float3 StableUnitVector(float3 vector) {
+            float3 absolute = float3.Abs(vector);
+            Real scale = absolute.X > absolute.Y ? absolute.X : absolute.Y;
+            scale = scale > absolute.Z ? scale : absolute.Z;
+            if (scale <= 0f || !RealEvaluation.IsFinite(scale)) return float3.Zero;
+            float3 scaled = new float3(vector.X / scale, vector.Y / scale, vector.Z / scale);
+            return float3.Normalize(scaled);
+        }
+
+        static bool FiniteMatrix(float4x4 matrix) {
+            return Finite(new float3(matrix.M11, matrix.M12, matrix.M13)) && Finite(new float3(matrix.M21, matrix.M22, matrix.M23))
+                && Finite(new float3(matrix.M31, matrix.M32, matrix.M33)) && Finite(new float3(matrix.M41, matrix.M42, matrix.M43))
+                && RealEvaluation.IsFinite(matrix.M14) && RealEvaluation.IsFinite(matrix.M24) && RealEvaluation.IsFinite(matrix.M34) && RealEvaluation.IsFinite(matrix.M44);
+        }
+
+        static SoftwareGeometryInstance CreateGeometryInstance(float4x4 world, [NativeNoEscape] SoftwareTriangle[] triangles, int start, int count, int mesh, int material, int identity) {
+            if (!FiniteMatrix(world) || world.M14 != 0f || world.M24 != 0f || world.M34 != 0f || world.M44 != 1f)
+                throw new InvalidOperationException("Software instance WorldTransformMatrix must be finite and affine.");
+            Real determinant = (world.M11 * (world.M22 * world.M33 - world.M23 * world.M32)
+                - world.M12 * (world.M21 * world.M33 - world.M23 * world.M31) + world.M13 * (world.M21 * world.M32 - world.M22 * world.M31));
+            float4x4 inverse = float4x4.Identity;
+            if (float4x4.TryInverseTranspose(ref world, out float4x4 inverseTranspose)) float4x4.Transpose(ref inverseTranspose, out inverse);
+            else determinant = 0f;
+            // Finite world triangles remain traceable even if determinant/inverse arithmetic cannot
+            // represent this placement locally. Zero selects the allocation-free world-value path.
+            if (!RealEvaluation.IsFinite(determinant) || !FiniteMatrix(inverse)) determinant = 0f;
+            float3 minimum = new float3(float.PositiveInfinity), maximum = new float3(float.NegativeInfinity);
+            for (int index = start; index < start + count; index++) {
+                SoftwareTriangle local = triangles[index];
+                float3 localCross = float3.Cross(local.Edge1, local.Edge2);
+                RealEvaluation localAreaSquared = localCross.LengthSquared();
+                if (!Finite(localCross) || !RealEvaluation.IsFinite(localAreaSquared) || localAreaSquared <= 0f) determinant = 0f;
+                SoftwareTriangle value = TransformTriangle(local, world, material);
+                float3 cross = float3.Cross(value.Edge1, value.Edge2);
+                if (!Finite(value.P0) || !Finite(value.Edge1) || !Finite(value.Edge2) || !Finite(cross) || cross.LengthSquared() <= GeometryTolerance * GeometryTolerance)
+                    throw new InvalidOperationException("ModelAsset triangle is degenerate after WorldTransformMatrix.");
+                SoftwareBounds bounds = SoftwareBvh.ComputeTraversalBounds(value);
+                minimum = float3.Min(minimum, bounds.Min); maximum = float3.Max(maximum, bounds.Max);
+            }
+            return new SoftwareGeometryInstance(world, inverse, new SoftwareBounds(minimum, maximum), mesh, start, count, identity, material, determinant);
+        }
+
+        static float3 TransformDirection(float3 vector, float4x4 matrix) {
+            return new float3(vector.X * matrix.M11 + vector.Y * matrix.M21 + vector.Z * matrix.M31,
+                vector.X * matrix.M12 + vector.Y * matrix.M22 + vector.Z * matrix.M32,
+                vector.X * matrix.M13 + vector.Y * matrix.M23 + vector.Z * matrix.M33);
+        }
+
+        static SoftwareTriangle TransformTriangle(SoftwareTriangle triangle, float4x4 matrix, int materialOffset) {
+            float3 p0 = TransformPoint(triangle.P0, matrix);
+            float3 edge1 = TransformPoint(triangle.P0 + triangle.Edge1, matrix) - p0;
+            float3 edge2 = TransformPoint(triangle.P0 + triangle.Edge2, matrix) - p0;
+            return new SoftwareTriangle(p0, edge1, edge2, float3.Normalize(float3.Cross(edge1, edge2)), materialOffset + triangle.MaterialIndex);
+        }
+
+        /// <summary>Returns a transformed value without allocating or caching world geometry.</summary>
+        public SoftwareTriangle GetWorldTriangle(int instanceIndex, int localTriangleIndex) {
+            SoftwareGeometryInstance instance = InstancesValue[instanceIndex];
+            if ((uint)localTriangleIndex >= (uint)instance.TriangleCount) throw new ArgumentOutOfRangeException(nameof(localTriangleIndex));
+            return TransformTriangle(TrianglesValue[instance.TriangleOffset + localTriangleIndex], instance.World, instance.MaterialOffset);
+        }
+
+        /// <summary>Closest world hit over shared mesh BVHs. Scratch is borrowed and reused sequentially.</summary>
+        public bool Intersect(ref SoftwareRay ray, float minimum, float maximum, [NativeNoEscape] int[] stack, out SoftwareHit hit, out int triangleIndex, out int materialIndex, bool shadow = false) {
+            if (InstancesValue == null) throw new InvalidOperationException("The software trace scene has been disposed.");
+            if (stack == null) throw new ArgumentNullException(nameof(stack));
+            if (stack.Length < SoftwareBvh.TraversalStackCapacity) throw new ArgumentException("The traversal stack is smaller than the fixed BVH capacity.", nameof(stack));
+            hit = default;
+            triangleIndex = -1;
+            materialIndex = -1;
+            if (float.IsNaN(minimum) || float.IsNaN(maximum) || minimum > maximum || maximum < 0f) return false;
+            for (int index = 0; index < InstancesValue.Length; index++) {
+                SoftwareGeometryInstance instance = InstancesValue[index];
+                SoftwareBounds bounds = instance.Bounds;
+                if (!SoftwareBvh.IntersectBounds(ref ray, ref bounds, maximum)) continue;
+                SoftwareHit candidate = default;
+                int localIndex = -1;
+                int skipFirst = shadow ? AreaLight.FirstTriangleIndex - instance.WorldTriangleOffset + instance.TriangleOffset : -1;
+                int skipSecond = shadow ? AreaLight.SecondTriangleIndex - instance.WorldTriangleOffset + instance.TriangleOffset : -1;
+                if (skipFirst < instance.TriangleOffset || skipFirst >= instance.TriangleOffset + instance.TriangleCount) skipFirst = -1;
+                if (skipSecond < instance.TriangleOffset || skipSecond >= instance.TriangleOffset + instance.TriangleCount) skipSecond = -1;
+                if (instance.Determinant == 0f) {
+                    // A singular or numerically extreme placement can preserve valid triangles. Test values in world
+                    // space without allocating a flattened mesh or changing the old acceptance rule.
+                    for (int t = 0; t < instance.TriangleCount; t++) {
+                        int absolute = instance.TriangleOffset + t;
+                        if (absolute == skipFirst || absolute == skipSecond) continue;
+                        SoftwareTriangle value = GetWorldTriangle(index, t);
+                        if (SoftwareBvh.IntersectTriangle(ref ray, ref value, minimum, maximum, out SoftwareHit test)
+                            && (localIndex < 0 || test.Distance < candidate.Distance)) {
+                            candidate = test;
+                            localIndex = absolute;
+                        }
+                    }
+                } else {
+                    SoftwareRay localRay = new SoftwareRay(TransformPoint(ray.Origin, instance.Inverse), TransformDirection(ray.Direction, instance.Inverse));
+                    if (MeshBvhsValue[instance.MeshIndex].Intersect(TrianglesValue, ref localRay, minimum, maximum, stack, out SoftwareHit localHit, out localIndex, Math.Abs((float)instance.Determinant), skipFirst, skipSecond)) {
+                        float3 normal = localHit.GeometricNormal;
+                        float4x4 inverse = instance.Inverse;
+                        float3 worldNormal = new float3(normal.X * inverse.M11 + normal.Y * inverse.M12 + normal.Z * inverse.M13,
+                            normal.X * inverse.M21 + normal.Y * inverse.M22 + normal.Z * inverse.M23,
+                            normal.X * inverse.M31 + normal.Y * inverse.M32 + normal.Z * inverse.M33);
+                        worldNormal = StableUnitVector(worldNormal) * (instance.Determinant < 0f ? -1f : 1f);
+                        candidate = new SoftwareHit(localHit.Distance, localHit.U, localHit.V, ray.Origin + ray.Direction * localHit.Distance, worldNormal);
+                    }
+                }
+                int identity = instance.WorldTriangleOffset + localIndex - instance.TriangleOffset;
+                if (localIndex >= 0 && (triangleIndex < 0 || candidate.Distance < maximum || (candidate.Distance == maximum && identity < triangleIndex))) {
+                    maximum = candidate.Distance;
+                    hit = candidate;
+                    triangleIndex = identity;
+                    materialIndex = instance.MaterialOffset + TrianglesValue[localIndex].MaterialIndex;
+                }
+            }
+            return triangleIndex >= 0;
         }
 
         /// <summary>
@@ -605,19 +910,18 @@ namespace DemoDisc.Raytracing {
         /// <param name="materials">Flattened scene materials.</param>
         /// <param name="emitter">Flattened emitter triangle range.</param>
         /// <returns>One compact rectangular area light.</returns>
-        static SoftwareAreaLight DeriveAreaLight(SoftwareTriangle[] triangles, SoftwareMaterialData[] materials, EmitterInstance emitter) {
+        static SoftwareAreaLight DeriveAreaLight([NativeNoEscape] SoftwareTriangle[] triangles, [NativeNoEscape] SoftwareMaterialData[] materials, [NativeNoEscape] SoftwareGeometryInstance[] placements, int emitterIndex, EmitterInstance emitter) {
             int emitterEnd = emitter.TriangleOffset + emitter.TriangleCount;
             bool hasSceneInterior = false;
             float3 sceneMin = new float3(float.PositiveInfinity);
             float3 sceneMax = new float3(float.NegativeInfinity);
-            for (int index = 0; index < triangles.Length; index++) {
-                if (index >= emitter.TriangleOffset && index < emitterEnd) {
-                    continue;
-                }
-                sceneMin = float3.Min(sceneMin, triangles[index].BoundsMin);
-                sceneMax = float3.Max(sceneMax, triangles[index].BoundsMax);
+            for (int index = 0; index < placements.Length; index++) {
+                if (index == emitterIndex) continue;
+                sceneMin = float3.Min(sceneMin, placements[index].Bounds.Min);
+                sceneMax = float3.Max(sceneMax, placements[index].Bounds.Max);
                 hasSceneInterior = true;
             }
+            SoftwareGeometryInstance placement = placements[emitterIndex];
 
             bool closedEmitter = emitter.TriangleCount > 2;
             if (closedEmitter && !hasSceneInterior) {
@@ -631,17 +935,17 @@ namespace DemoDisc.Raytracing {
             int largestInwardCandidateCount = 0;
             for (int first = emitter.TriangleOffset; first < emitterEnd; first++) {
                 for (int second = first + 1; second < emitterEnd; second++) {
-                    if (!TryCreateCandidate(triangles[first], triangles[second], first, second, out Candidate candidate)) {
+                    if (!TryCreateCandidate(EmitterTriangle(triangles, placement, first), EmitterTriangle(triangles, placement, second), first, second, out Candidate candidate)) {
                         continue;
                     }
 
-                    SoftwareMaterialData firstCandidateMaterial = materials[triangles[first].MaterialIndex];
-                    SoftwareMaterialData secondCandidateMaterial = materials[triangles[second].MaterialIndex];
+                    SoftwareMaterialData firstCandidateMaterial = materials[EmitterTriangle(triangles, placement, first).MaterialIndex];
+                    SoftwareMaterialData secondCandidateMaterial = materials[EmitterTriangle(triangles, placement, second).MaterialIndex];
                     if (!IsUsableEmission(firstCandidateMaterial.Emission) || !IsUsableEmission(secondCandidateMaterial.Emission) || !NearlyEqual(firstCandidateMaterial.Emission, secondCandidateMaterial.Emission)) {
                         continue;
                     }
 
-                    float3 faceCenter = (triangles[first].Centroid + triangles[second].Centroid) * 0.5f;
+                    float3 faceCenter = (EmitterTriangle(triangles, placement, first).Centroid + EmitterTriangle(triangles, placement, second).Centroid) * 0.5f;
                     candidate.IsInward = hasSceneInterior && float3.Dot(candidate.Normal, sceneInteriorCenter - faceCenter) > GeometryTolerance;
                     if (!largestCandidate.IsValid || candidate.Area > largestCandidate.Area + GeometryTolerance) {
                         largestCandidate = candidate;
@@ -672,15 +976,15 @@ namespace DemoDisc.Raytracing {
                 }
                 best = largestCandidate;
             }
-            SoftwareMaterialData firstMaterial = materials[triangles[best.FirstTriangle].MaterialIndex];
-            SoftwareMaterialData secondMaterial = materials[triangles[best.SecondTriangle].MaterialIndex];
+            SoftwareMaterialData firstMaterial = materials[EmitterTriangle(triangles, placement, best.FirstTriangle).MaterialIndex];
+            SoftwareMaterialData secondMaterial = materials[EmitterTriangle(triangles, placement, best.SecondTriangle).MaterialIndex];
             if (!NearlyEqual(firstMaterial.Emission, secondMaterial.Emission)) {
                 throw new InvalidOperationException("Selected emissive rectangle triangles must share one emission value.");
             }
 
             float3 lightNormal = best.Normal;
             if (!closedEmitter && hasSceneInterior) {
-                float3 faceCenter = (triangles[best.FirstTriangle].Centroid + triangles[best.SecondTriangle].Centroid) * 0.5f;
+                float3 faceCenter = (EmitterTriangle(triangles, placement, best.FirstTriangle).Centroid + EmitterTriangle(triangles, placement, best.SecondTriangle).Centroid) * 0.5f;
                 if (float3.Dot(lightNormal, sceneInteriorCenter - faceCenter) < -GeometryTolerance) {
                     lightNormal = new float3(-lightNormal.X, -lightNormal.Y, -lightNormal.Z);
                 }
@@ -693,6 +997,10 @@ namespace DemoDisc.Raytracing {
         /// </summary>
         /// <param name="emission">Pre-multiplied emission to validate.</param>
         /// <returns>True when emission is non-negative and greater than the geometric tolerance.</returns>
+        static SoftwareTriangle EmitterTriangle([NativeNoEscape] SoftwareTriangle[] triangles, SoftwareGeometryInstance instance, int identity) {
+            return TransformTriangle(triangles[instance.TriangleOffset + identity - instance.WorldTriangleOffset], instance.World, instance.MaterialOffset);
+        }
+
         static bool IsUsableEmission(float3 emission) {
             return float.IsFinite((float)(emission.X)) && float.IsFinite((float)(emission.Y)) && float.IsFinite((float)(emission.Z)) && emission.X >= 0f && emission.Y >= 0f && emission.Z >= 0f && emission.LengthSquared() > GeometryTolerance * GeometryTolerance;
         }
@@ -921,7 +1229,7 @@ namespace DemoDisc.Raytracing {
         /// <summary>
         /// Stores one stable identity group and its ordered instances.
         /// </summary>
-        sealed class ModelGroup {
+        sealed class ModelGroup : IDisposable {
             /// <summary>
             /// Stable reference represented by this group.
             /// </summary>
@@ -929,14 +1237,32 @@ namespace DemoDisc.Raytracing {
             /// <summary>
             /// Instances in first-seen entity/component order.
             /// </summary>
-            public readonly List<ModelInstance> Instances = new List<ModelInstance>();
+            [NativeOwnedMember]
+            public List<ModelInstance> Instances = new List<ModelInstance>();
+            /// <summary>Unique raw model retained from counting until its instances have been emitted.</summary>
+            [NativeOwnedMember]
+            public ModelAsset OwnedAsset;
 
             /// <summary>
             /// Initializes one identity group.
             /// </summary>
             /// <param name="reference">Stable group reference.</param>
-            public ModelGroup(SceneAssetReference reference) {
+            /// <param name="source">Borrowed source from which the fresh group takes its one owned raw model.</param>
+            public ModelGroup(SceneAssetReference reference, [NativeNoEscape] ISoftwareModelAssetSource source) {
                 Reference = reference;
+                bool initialized = false;
+                try {
+                    OwnedAsset = source.LoadOwned(reference);
+                    initialized = true;
+                } finally {
+                    if (!initialized) Dispose();
+                }
+            }
+
+            /// <summary>Releases any unconsumed raw model and this private borrowed-instance container.</summary>
+            public void Dispose() {
+                NativeOwnership.DisposeAndRelease(ref OwnedAsset);
+                NativeOwnership.Release(ref Instances);
             }
 
             /// <summary>

@@ -343,17 +343,23 @@ namespace DemoDisc.Raytracing.tests {
         [Fact]
         public void Traversal_returns_nearest_collinear_hit_independent_of_leaf_order() {
             SoftwareTriangle[] triangles = new SoftwareTriangle[5];
-            triangles[0] = CreateTriangleWithBounds(0f, 0f, 2f, 0, new float3(0f, 0f, 0f), new float3(0f, 0f, 0f), new float3(0.8f, 0.8f, 5f));
-            triangles[1] = CreateTriangleAt(3f, 3f, 3f, 1, new float3(3f, 3f, 3f));
-            triangles[2] = CreateTriangleAt(-3f, -3f, 2f, 2, new float3(-3f, -3f, 2f));
-            triangles[3] = CreateTriangleAt(5f, 5f, 5f, 3, new float3(5f, 5f, 5f));
-            triangles[4] = CreateTriangleWithBounds(0f, 0f, 5f, 4, new float3(0f, 0f, 0f), new float3(0f, 0f, 0f), new float3(0.8f, 0.8f, 5f));
-            SoftwareRay ray = new SoftwareRay(new float3(0.25f, 0.25f, 6f), new float3(0f, 0f, -1f));
+            float3 firstEdge = new float3(0.8f, 0, 8);
+            float3 secondEdge = new float3(0, 0.8f, 0);
+            triangles[0] = new SoftwareTriangle(float3.Zero, firstEdge, secondEdge,
+                float3.Normalize(float3.Cross(firstEdge, secondEdge)), 0);
+            triangles[1] = CreateTriangleAt(30f, 30f, 3f, 1);
+            triangles[2] = CreateTriangleAt(-30f, -30f, 2f, 2);
+            triangles[3] = CreateTriangleAt(50f, 50f, 5f, 3);
+            triangles[4] = CreateTriangleAt(0f, 0f, 5f, 4);
+            SoftwareRay ray = new SoftwareRay(new float3(0.25f, 0.25f, 10f), new float3(0f, 0f, -1f));
             int[] stack = new int[SoftwareBvh.TraversalStackCapacity];
 
             using SoftwareBvh bvh = SoftwareBvh.Build(triangles);
             Assert.True(bvh.Intersect(triangles, ref ray, 0f, 100f, stack, out SoftwareHit hit, out int triangleIndex));
-            Assert.Equal(1f, hit.Distance, precision: 5);
+            Assert.Contains(0, bvh.TriangleOrder.Take(bvh.Nodes[1].Count));
+            Assert.Contains(4, bvh.TriangleOrder.Skip(bvh.Nodes[1].Count));
+            Assert.True(bvh.Nodes[1].Bounds.Max.Z > bvh.Nodes[2].Bounds.Max.Z);
+            Assert.Equal(5f, hit.Distance, precision: 5);
             Assert.Equal(4, triangleIndex);
         }
 
@@ -363,11 +369,11 @@ namespace DemoDisc.Raytracing.tests {
         [Fact]
         public void Equal_parameter_hits_choose_lower_original_index() {
             SoftwareTriangle[] triangles = new SoftwareTriangle[] {
-                CreateTriangleAt(0f, 0f, 0f, 0, new float3(0f, 0f, 0f)),
-                CreateTriangleAt(0f, 0f, 0f, 1, new float3(0f, 0f, 0f)),
-                CreateTriangleAt(0f, 0f, 0f, 2, new float3(0f, 0f, 0f)),
-                CreateTriangleAt(0f, 0f, 0f, 3, new float3(0f, 0f, 0f)),
-                CreateTriangleAt(0f, 0f, 0f, 4, new float3(0f, 0f, 0f))
+                CreateTriangleAt(0f, 0f, 0f, 0),
+                CreateTriangleAt(0f, 0f, 0f, 1),
+                CreateTriangleAt(0f, 0f, 0f, 2),
+                CreateTriangleAt(0f, 0f, 0f, 3),
+                CreateTriangleAt(0f, 0f, 0f, 4)
             };
             SoftwareRay ray = new SoftwareRay(new float3(0.25f, 0.25f, 1f), new float3(0f, 0f, -1f));
             int[] stack = new int[SoftwareBvh.TraversalStackCapacity];
@@ -397,7 +403,7 @@ namespace DemoDisc.Raytracing.tests {
         /// </summary>
         [Fact]
         public void Traversal_respects_minimum_and_maximum_parameters() {
-            SoftwareTriangle[] triangles = new[] { CreateTriangleAt(0f, 0f, 0f, 0, new float3(0f, 0f, 0f)) };
+            SoftwareTriangle[] triangles = new[] { CreateTriangleAt(0f, 0f, 0f, 0) };
             SoftwareRay ray = new SoftwareRay(new float3(0.25f, 0.25f, 2f), new float3(0f, 0f, -1f));
             int[] stack = new int[SoftwareBvh.TraversalStackCapacity];
 
@@ -415,7 +421,7 @@ namespace DemoDisc.Raytracing.tests {
         /// </summary>
         [Fact]
         public void Traversal_rejects_null_or_undersized_stack_without_fallback() {
-            SoftwareTriangle[] triangles = new[] { CreateTriangleAt(0f, 0f, 0f, 0, new float3(0f, 0f, 0f)) };
+            SoftwareTriangle[] triangles = new[] { CreateTriangleAt(0f, 0f, 0f, 0) };
             SoftwareRay ray = new SoftwareRay(new float3(0.25f, 0.25f, 1f), new float3(0f, 0f, -1f));
             using SoftwareBvh bvh = SoftwareBvh.Build(triangles);
 
@@ -548,9 +554,9 @@ namespace DemoDisc.Raytracing.tests {
         /// <param name="point">Point to check.</param>
         static void AssertBoundsContains(SoftwareBounds bounds, float3 point) {
             const float epsilon = 0.00001f;
-            Assert.InRange(point.X, bounds.Min.X - epsilon, bounds.Max.X + epsilon);
-            Assert.InRange(point.Y, bounds.Min.Y - epsilon, bounds.Max.Y + epsilon);
-            Assert.InRange(point.Z, bounds.Min.Z - epsilon, bounds.Max.Z + epsilon);
+            Assert.InRange((double)point.X, (double)(bounds.Min.X - epsilon), (double)(bounds.Max.X + epsilon));
+            Assert.InRange((double)point.Y, (double)(bounds.Min.Y - epsilon), (double)(bounds.Max.Y + epsilon));
+            Assert.InRange((double)point.Z, (double)(bounds.Min.Z - epsilon), (double)(bounds.Max.Z + epsilon));
         }
 
         /// <summary>
@@ -561,7 +567,8 @@ namespace DemoDisc.Raytracing.tests {
         static SoftwareTriangle[] CreateCentroidTriangles(params float3[] centroids) {
             SoftwareTriangle[] triangles = new SoftwareTriangle[centroids.Length];
             for (int i = 0; i < centroids.Length; i++) {
-                triangles[i] = CreateTriangleAt(centroids[i].X, centroids[i].Y, centroids[i].Z, i, centroids[i]);
+                triangles[i] = new SoftwareTriangle(centroids[i] - new float3(0.25f, 0.25f, 0),
+                    new float3(0.75f, 0, 0), new float3(0, 0.75f, 0), float3.UnitZ, i);
             }
             return triangles;
         }
@@ -574,51 +581,15 @@ namespace DemoDisc.Raytracing.tests {
         static SoftwareTriangle[] CreateLineTriangles(int count) {
             SoftwareTriangle[] triangles = new SoftwareTriangle[count];
             for (int i = 0; i < count; i++) {
-                triangles[i] = CreateTriangleAt(i * 2f, 0f, 0f, i, new float3(i * 2f, 0f, 0f));
+                triangles[i] = CreateTriangleAt(i * 2f, 0f, 0f, i);
             }
             return triangles;
         }
 
-        /// <summary>
-        /// Creates one triangle with a controllable centroid key.
-        /// </summary>
-        /// <param name="centerX">Triangle center X coordinate.</param>
-        /// <param name="centerY">Triangle center Y coordinate.</param>
-        /// <param name="centerZ">Triangle plane Z coordinate.</param>
-        /// <param name="materialIndex">Material index stored on the triangle.</param>
-        /// <param name="centroid">Centroid key used by the BVH builder.</param>
-        /// <returns>A unit right triangle on a horizontal plane.</returns>
-        static SoftwareTriangle CreateTriangleAt(float centerX, float centerY, float centerZ, int materialIndex, float3 centroid) {
-            float3 p0 = new float3(centerX, centerY, centerZ);
-            float3 edge1 = new float3(0.8f, 0f, 0f);
-            float3 edge2 = new float3(0f, 0.8f, 0f);
-            return CreateTriangleWithBounds(centerX, centerY, centerZ, materialIndex, centroid, p0, p0 + edge1 + edge2);
-        }
-
-        /// <summary>
-        /// Creates one triangle with explicitly supplied BVH bounds for traversal-order fixtures.
-        /// </summary>
-        /// <param name="centerX">Triangle corner X coordinate.</param>
-        /// <param name="centerY">Triangle corner Y coordinate.</param>
-        /// <param name="centerZ">Triangle plane Z coordinate.</param>
-        /// <param name="materialIndex">Material index stored on the triangle.</param>
-        /// <param name="centroid">Centroid key used by the BVH builder.</param>
-        /// <param name="boundsMin">Explicit triangle bounds minimum.</param>
-        /// <param name="boundsMax">Explicit triangle bounds maximum.</param>
-        /// <returns>A triangle with the requested explicit bounds.</returns>
-        static SoftwareTriangle CreateTriangleWithBounds(float centerX, float centerY, float centerZ, int materialIndex, float3 centroid, float3 boundsMin, float3 boundsMax) {
-            float3 p0 = new float3(centerX, centerY, centerZ);
-            float3 edge1 = new float3(0.8f, 0f, 0f);
-            float3 edge2 = new float3(0f, 0.8f, 0f);
-            return new SoftwareTriangle(
-                p0,
-                edge1,
-                edge2,
-                new float3(0f, 0f, 1f),
-                materialIndex,
-                centroid,
-                boundsMin,
-                boundsMax);
+        /// <summary>Creates a right triangle from its actual corner and edges, without synthetic BVH metadata.</summary>
+        static SoftwareTriangle CreateTriangleAt(float cornerX, float cornerY, float cornerZ, int materialIndex) {
+            return new SoftwareTriangle(new float3(cornerX, cornerY, cornerZ), new float3(0.8f, 0, 0),
+                new float3(0, 0.8f, 0), float3.UnitZ, materialIndex);
         }
 
         /// <summary>
@@ -683,7 +654,7 @@ namespace DemoDisc.Raytracing.tests {
                 float x = (i % 8) * 1.5f - 5.25f;
                 float y = (i / 8) * 1.5f - 2.25f;
                 float z = (i % 4) * 0.75f;
-                triangles[i] = CreateTriangleAt(x, y, z, i, new float3(x + 0.4f, y + 0.4f, z));
+                triangles[i] = CreateTriangleAt(x, y, z, i);
             }
             return triangles;
         }

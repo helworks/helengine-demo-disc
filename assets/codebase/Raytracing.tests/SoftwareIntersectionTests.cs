@@ -77,9 +77,9 @@ namespace DemoDisc.Raytracing.tests {
 
             Assert.True(DemoDisc.Raytracing.SoftwareBvh.IntersectTriangle(ref ray, ref triangle, 0f, 10f, out SoftwareHit hit));
             Assert.Equal(0.5f, hit.Distance, precision: 5);
-            Assert.Equal(0.25f, hit.Position.X, precision: 5);
-            Assert.Equal(0.25f, hit.Position.Y, precision: 5);
-            Assert.Equal(0f, hit.Position.Z, precision: 5);
+            Assert.Equal(0.25f, (double)hit.Position.X, precision: 5);
+            Assert.Equal(0.25f, (double)hit.Position.Y, precision: 5);
+            Assert.Equal(0f, (double)hit.Position.Z, precision: 5);
         }
 
         /// <summary>
@@ -152,9 +152,9 @@ namespace DemoDisc.Raytracing.tests {
             Assert.True(float.IsFinite(hit.Distance));
             Assert.True(float.IsFinite(hit.U));
             Assert.True(float.IsFinite(hit.V));
-            Assert.True(float.IsFinite(hit.Position.X));
-            Assert.True(float.IsFinite(hit.Position.Y));
-            Assert.True(float.IsFinite(hit.Position.Z));
+            Assert.True(float.IsFinite((float)hit.Position.X));
+            Assert.True(float.IsFinite((float)hit.Position.Y));
+            Assert.True(float.IsFinite((float)hit.Position.Z));
         }
 
         /// <summary>
@@ -167,10 +167,7 @@ namespace DemoDisc.Raytracing.tests {
                 new float3(1f, 0f, 0f),
                 new float3(0f, 1f, 0f),
                 new float3(0f, 0f, 1f),
-                0,
-                new float3(1f / 3f, 1f / 3f, 0f),
-                new float3(0f, 0f, 0f),
-                new float3(1f, 1f, 0f));
+                0);
         }
     }
 }

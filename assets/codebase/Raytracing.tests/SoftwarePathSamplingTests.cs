@@ -73,7 +73,7 @@ namespace DemoDisc.Raytracing.tests {
                 for (int index = 0; index < 64; index++) {
                     float3 direction = SoftwarePathSampler.SampleCosineHemisphere(normal, Sample(index), Sample(index + 1));
                     Assert.True(IsFinite(direction));
-                    Assert.InRange(direction.Length(), 0.9998f, 1.0002f);
+                    Assert.InRange((float)direction.Length(), 0.9998f, 1.0002f);
                     Assert.True(float3.Dot(direction, normal) >= -0.00001f);
                 }
             }
@@ -159,7 +159,7 @@ namespace DemoDisc.Raytracing.tests {
         /// <param name="value">Vector to inspect.</param>
         /// <returns>True when every component is finite.</returns>
         static bool IsFinite(float3 value) {
-            return float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+            return float.IsFinite((float)value.X) && float.IsFinite((float)value.Y) && float.IsFinite((float)value.Z);
         }
     }
 }

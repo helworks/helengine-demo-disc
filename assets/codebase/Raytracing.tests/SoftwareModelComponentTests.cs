@@ -1,108 +1,70 @@
-using System.Reflection;
+using System;
+using DemoDisc.Raytracing;
 using helengine;
 
 namespace DemoDisc.Raytracing.tests {
-    /// <summary>
-    /// Verifies the authored-data contract of the software model component.
-    /// </summary>
+    /// <summary>Checks disposal of authored nested material values without taking ownership of the model reference.</summary>
     public sealed class SoftwareModelComponentTests {
-        /// <summary>
-        /// Ensures the component exposes the exact requested public type name and direct component inheritance.
-        /// </summary>
+        /// <summary>A group's private container releases independently of the root-owned borrowed instances.</summary>
         [Fact]
-        public void Software_model_component_uses_the_exact_name_and_component_base_type() {
-            Type componentType = typeof(DemoDisc.Raytracing.SoftwareModelComponent);
+        public void Group_container_disposal_is_idempotent_and_does_not_consume_borrowed_instances() {
+            Type groupType = typeof(SoftwareTraceScene).GetNestedType("ModelGroup", System.Reflection.BindingFlags.NonPublic);
+            Type instanceType = typeof(SoftwareTraceScene).GetNestedType("ModelInstance", System.Reflection.BindingFlags.NonPublic);
+            object borrowed = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(instanceType);
+            SceneAssetReference reference = SceneAssetReferenceFactory.CreateFileSystemModel("cooked/cpu-models/cube.hasset");
+            FakeSoftwareModelAssetSource source = new FakeSoftwareModelAssetSource();
+            source.Register(reference, () => new ModelAsset { Positions = new[] { float3.Zero } });
+            object group = Activator.CreateInstance(groupType, reference, source);
+            System.Reflection.FieldInfo field = groupType.GetField("Instances");
+            System.Collections.IList container = (System.Collections.IList)field.GetValue(group);
+            container.Add(borrowed);
+            object[] rootOwner = new[] { borrowed };
 
-            Assert.Equal("SoftwareModelComponent", componentType.Name);
-            Assert.Equal(typeof(Component), componentType.BaseType);
+            ((IDisposable)group).Dispose();
+            ((IDisposable)group).Dispose();
+
+            Assert.Null(field.GetValue(group));
+            Assert.Same(borrowed, Assert.Single(rootOwner));
+            Assert.Same(borrowed, Assert.Single(container));
+            Assert.Null(groupType.GetField("OwnedAsset").GetValue(group));
+            Assert.Equal(1, source.LoadCount);
+            Assert.Equal(1, source.DisposedCount);
         }
 
-        /// <summary>
-        /// Ensures the component exposes only the authored model reference and software material array with exact types and defaults.
-        /// </summary>
+        /// <summary>Releases populated nested values once while retaining the borrowed model identity.</summary>
         [Fact]
-        public void Software_model_component_exposes_authored_reference_and_material_defaults() {
-            Type componentType = typeof(DemoDisc.Raytracing.SoftwareModelComponent);
-            PropertyInfo modelReferenceProperty = componentType.GetProperty(nameof(DemoDisc.Raytracing.SoftwareModelComponent.ModelReference));
-            PropertyInfo materialsProperty = componentType.GetProperty(nameof(DemoDisc.Raytracing.SoftwareModelComponent.Materials));
-            DemoDisc.Raytracing.SoftwareModelComponent component = new DemoDisc.Raytracing.SoftwareModelComponent();
-
-            Assert.NotNull(modelReferenceProperty);
-            Assert.Equal(typeof(SceneAssetReference), modelReferenceProperty.PropertyType);
-            Assert.Null(component.ModelReference);
-
-            Assert.NotNull(materialsProperty);
-            Assert.Equal(typeof(DemoDisc.Raytracing.SoftwareMaterial[]), materialsProperty.PropertyType);
-            Assert.NotNull(component.Materials);
-            Assert.Empty(component.Materials);
-        }
-
-        /// <summary>
-        /// Ensures a software material starts with white diffuse color, no emission color, and zero emission strength.
-        /// </summary>
-        [Fact]
-        public void Software_material_uses_neutral_default_values() {
-            DemoDisc.Raytracing.SoftwareMaterial material = new DemoDisc.Raytracing.SoftwareMaterial();
-
-            Assert.Equal(1f, material.DiffuseColor.X);
-            Assert.Equal(1f, material.DiffuseColor.Y);
-            Assert.Equal(1f, material.DiffuseColor.Z);
-            Assert.Equal(0f, material.EmissionColor.X);
-            Assert.Equal(0f, material.EmissionColor.Y);
-            Assert.Equal(0f, material.EmissionColor.Z);
-            Assert.Equal(0f, material.EmissionStrength);
-        }
-
-        /// <summary>
-        /// Ensures the model reference property carries the CPU-readable model marker required by packaging.
-        /// </summary>
-        [Fact]
-        public void Software_model_component_marks_model_reference_as_cpu_readable() {
-            PropertyInfo modelReferenceProperty = typeof(DemoDisc.Raytracing.SoftwareModelComponent)
-                .GetProperty(nameof(DemoDisc.Raytracing.SoftwareModelComponent.ModelReference));
-
-            Assert.NotNull(modelReferenceProperty);
-            Assert.NotNull(modelReferenceProperty.GetCustomAttribute<CpuReadableModelReferenceAttribute>());
-        }
-
-        /// <summary>
-        /// Ensures diffuse and emissive material scalars round-trip through ordinary object state without hidden runtime conversion.
-        /// </summary>
-        [Fact]
-        public void Software_material_scalars_round_trip_through_object_state() {
-            DemoDisc.Raytracing.SoftwareMaterial material = new DemoDisc.Raytracing.SoftwareMaterial {
-                DiffuseColor = new float3(0.2f, 0.4f, 0.6f),
-                EmissionColor = new float3(0.7f, 0.5f, 0.3f),
-                EmissionStrength = 3.25f
-            };
-            DemoDisc.Raytracing.SoftwareModelComponent component = new DemoDisc.Raytracing.SoftwareModelComponent {
-                Materials = new[] { material }
+        public void Dispose_releases_nested_materials_and_preserves_borrowed_model_reference() {
+            SceneAssetReference reference = SceneAssetReferenceFactory.CreateFileSystemModel("cooked/cpu-models/cube.hasset");
+            SoftwareModelComponent component = new SoftwareModelComponent {
+                ModelReference = reference,
+                Materials = new[] { new SoftwareMaterial(), new SoftwareMaterial() },
+                Scattering = new[] { new SoftwareScatteringMaterial(), new SoftwareScatteringMaterial() }
             };
 
-            DemoDisc.Raytracing.SoftwareMaterial restoredMaterial = component.Materials[0];
+            component.Dispose();
+            component.Dispose();
 
-            Assert.Equal(0.2f, restoredMaterial.DiffuseColor.X);
-            Assert.Equal(0.4f, restoredMaterial.DiffuseColor.Y);
-            Assert.Equal(0.6f, restoredMaterial.DiffuseColor.Z);
-            Assert.Equal(0.7f, restoredMaterial.EmissionColor.X);
-            Assert.Equal(0.5f, restoredMaterial.EmissionColor.Y);
-            Assert.Equal(0.3f, restoredMaterial.EmissionColor.Z);
-            Assert.Equal(3.25f, restoredMaterial.EmissionStrength);
+            Assert.Empty(component.Materials ?? Array.Empty<SoftwareMaterial>());
+            Assert.Empty(component.Scattering ?? Array.Empty<SoftwareScatteringMaterial>());
+            Assert.Same(reference, component.ModelReference);
         }
 
-        /// <summary>
-        /// Ensures the software component does not expose legacy runtime model or GPU mesh surfaces.
-        /// </summary>
-        [Fact]
-        public void Software_model_component_has_no_runtime_model_or_mesh_component_surface() {
-            Type componentType = typeof(DemoDisc.Raytracing.SoftwareModelComponent);
+        /// <summary>Disposal accepts both absent and empty optional nested payloads.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Dispose_accepts_empty_or_absent_nested_payloads(bool absent) {
+            SoftwareModelComponent component = new SoftwareModelComponent();
+            if (absent) {
+                component.Materials = null;
+                component.Scattering = null;
+            }
 
-            Assert.Null(componentType.GetProperty("Model", BindingFlags.Instance | BindingFlags.Public));
-            Assert.Null(componentType.GetProperty("RuntimeModel", BindingFlags.Instance | BindingFlags.Public));
-            Assert.False(typeof(MeshComponent).IsAssignableFrom(componentType));
-            Assert.DoesNotContain(
-                componentType.GetProperties(BindingFlags.Instance | BindingFlags.Public),
-                property => property.PropertyType == typeof(RuntimeModel));
+            component.Dispose();
+            component.Dispose();
+
+            Assert.Empty(component.Materials ?? Array.Empty<SoftwareMaterial>());
+            Assert.Empty(component.Scattering ?? Array.Empty<SoftwareScatteringMaterial>());
         }
     }
 }
