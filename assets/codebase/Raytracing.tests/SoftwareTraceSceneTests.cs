@@ -223,10 +223,10 @@ namespace DemoDisc.Raytracing.tests {
         }
 
         /// <summary>
-        /// Ensures groups are loaded and disposed in first-seen order before later groups are loaded.
+        /// Ensures unique groups remain loaded for exact counting, then release after emission.
         /// </summary>
         [Fact]
-        public void Groups_are_processed_sequentially_and_previous_raw_asset_is_disposed() {
+        public void Groups_are_retained_for_counting_and_each_unique_raw_asset_is_disposed() {
             using SceneFixture fixture = new SceneFixture();
             SceneAssetReference first = SceneAssetReferenceFactory.CreateFileSystemModel("models/first.hasset");
             SceneAssetReference second = SceneAssetReferenceFactory.CreateFileSystemModel("models/second.hasset");
@@ -240,7 +240,9 @@ namespace DemoDisc.Raytracing.tests {
             DemoDisc.Raytracing.SoftwareTraceScene.Build(fixture.Entities, source);
 
             Assert.Equal(new[] { "models/first.hasset", "models/second.hasset" }, source.LoadedRelativePaths);
-            Assert.True(source.LoadObservedAllPreviousAssetsDisposed);
+            Assert.False(source.LoadObservedAllPreviousAssetsDisposed);
+            Assert.Equal(2, source.LoadCount);
+            Assert.Equal(2, source.DisposedCount);
         }
 
         /// <summary>
@@ -527,6 +529,198 @@ namespace DemoDisc.Raytracing.tests {
             Assert.NotEmpty(method.GetCustomAttributes(typeof(NativeOwnedReturnAttribute), false));
         }
 
+        /// <summary>Counts and emits every group before disposal, including groups after an emission failure.</summary>
+        [Fact]
+        public void Emission_failure_releases_every_model_retained_during_counting() {
+            using SceneFixture fixture = new SceneFixture();
+            SceneAssetReference first = SceneAssetReferenceFactory.CreateFileSystemModel("models/degenerate.hasset");
+            SceneAssetReference second = SceneAssetReferenceFactory.CreateFileSystemModel("models/later-emitter.hasset");
+            FakeSoftwareModelAssetSource source = new FakeSoftwareModelAssetSource();
+            source.Register(first, CreateTriangleAsset16);
+            source.Register(second, CreateTriangleAsset32);
+            fixture.AddModel(first, new SoftwareMaterial()).LocalScale = new float3(1f, 0f, 1f);
+            fixture.AddModel(second, EmitterMaterial());
+
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => SoftwareTraceScene.Build(fixture.Entities, source));
+
+            Assert.Contains("degenerate", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(2, source.LoadCount);
+            Assert.Equal(2, source.DisposedCount);
+        }
+
+        /// <summary>Releases earlier retained groups if a later source or validation fails.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Counting_failure_releases_every_returned_model(bool invalidModel) {
+            using SceneFixture fixture = new SceneFixture();
+            SceneAssetReference first = SceneAssetReferenceFactory.CreateFileSystemModel("models/first.hasset");
+            SceneAssetReference second = SceneAssetReferenceFactory.CreateFileSystemModel("models/second.hasset");
+            SceneAssetReference third = SceneAssetReferenceFactory.CreateFileSystemModel("models/failure.hasset");
+            FakeSoftwareModelAssetSource source = new FakeSoftwareModelAssetSource();
+            source.Register(first, CreateTriangleAsset16);
+            source.Register(second, CreateTriangleAsset32);
+            source.Register(third, () => invalidModel ? CreateInvalidAsset(1) : throw new InvalidOperationException("Injected third load failure."));
+            fixture.AddModel(first, new SoftwareMaterial());
+            fixture.AddModel(second, EmitterMaterial());
+            fixture.AddModel(third, new SoftwareMaterial());
+
+            Assert.Throws<InvalidOperationException>(() => SoftwareTraceScene.Build(fixture.Entities, source));
+
+            Assert.Equal(invalidModel ? 3 : 2, source.LoadCount);
+            Assert.Equal(source.LoadCount, source.DisposedCount);
+        }
+
+        /// <summary>Accounts for concurrent raw models and final compact arrays without claiming measured heap usage.</summary>
+        [Fact]
+        public void Initialization_payload_estimate_includes_all_retained_raw_models() {
+            using SceneFixture fixture = new SceneFixture();
+            SceneAssetReference first = SceneAssetReferenceFactory.CreateFileSystemModel("models/first.hasset");
+            SceneAssetReference second = SceneAssetReferenceFactory.CreateFileSystemModel("models/second.hasset");
+            FakeSoftwareModelAssetSource source = new FakeSoftwareModelAssetSource();
+            source.Register(first, CreateRawHeavyQuad);
+            source.Register(second, CreateRawHeavyQuad);
+            fixture.AddModel(first, new SoftwareMaterial());
+            fixture.AddModel(second, EmitterMaterial());
+
+            using SoftwareTraceScene scene = SoftwareTraceScene.Build(fixture.Entities, source);
+
+            const long rawPerModel = 4 * 12 + 1024 * 12 + 6 * 2 + 12;
+            long compactArrays = 4 * 88 + 2 * 44;
+            Assert.Equal(2 * rawPerModel + compactArrays, scene.InitializationPeakOwnedBytes);
+            Assert.Equal(compactArrays + 72, scene.SteadyStateOwnedBytes);
+            Assert.Equal(2, source.LoadCount);
+            Assert.Equal(2, source.DisposedCount);
+        }
+
+        /// <summary>Includes the existing area-light candidate's simultaneous point arrays in the scoped payload estimate.</summary>
+        [Fact]
+        public void Initialization_payload_estimate_includes_area_light_candidate_scratch() {
+            using SceneFixture fixture = new SceneFixture();
+            SceneAssetReference reference = SceneAssetReferenceFactory.CreateFileSystemModel("models/emitter.hasset");
+            FakeSoftwareModelAssetSource source = new FakeSoftwareModelAssetSource();
+            source.Register(reference, CreateTriangleAsset16);
+            fixture.AddModel(reference, EmitterMaterial());
+
+            using SoftwareTraceScene scene = SoftwareTraceScene.Build(fixture.Entities, source);
+
+            Assert.Equal(2 * 88 + 44 + (3 + 3 + 4 + 4) * SoftwareTraceResolution.AccumulatorBytesPerPixel, scene.InitializationPeakOwnedBytes);
+        }
+
+        /// <summary>Preserves first-seen group/instance/submesh ordering and all compact triangle fields.</summary>
+        [Fact]
+        public void Exact_emission_preserves_grouped_triangle_and_material_values() {
+            using SceneFixture fixture = new SceneFixture();
+            SceneAssetReference first = SceneAssetReferenceFactory.CreateFileSystemModel("models/two-submeshes.hasset");
+            SceneAssetReference second = SceneAssetReferenceFactory.CreateFileSystemModel("models/emitter32.hasset");
+            FakeSoftwareModelAssetSource source = new FakeSoftwareModelAssetSource();
+            source.Register(first, CreateTwoSubmeshAsset);
+            source.Register(second, CreateTriangleAsset32);
+            fixture.AddModel(first, new SoftwareMaterial { DiffuseColor = new float3(1f, 0f, 0f) }, new SoftwareMaterial { DiffuseColor = new float3(0f, 1f, 0f) }).LocalPosition = new float3(2f, 3f, 4f);
+            fixture.AddModel(second, EmitterMaterial());
+            Entity later = fixture.AddModel(first, new SoftwareMaterial { DiffuseColor = new float3(0f, 0f, 1f) }, new SoftwareMaterial { DiffuseColor = new float3(1f, 1f, 0f) });
+            later.LocalPosition = new float3(8f, 0f, 2f);
+            later.LocalScale = new float3(2f, 3f, 1f);
+
+            using SoftwareTraceScene scene = SoftwareTraceScene.Build(fixture.Entities, source);
+
+            SoftwareTriangle[] expected = {
+                new SoftwareTriangle(new float3(2,3,4), new float3(1,0,0), new float3(1,1,0), float3.UnitZ, 0, new float3(2 + 2f/3f,3 + 1f/3f,4), new float3(2,3,4), new float3(3,4,4)),
+                new SoftwareTriangle(new float3(2,3,4), new float3(1,1,0), new float3(0,1,0), float3.UnitZ, 1, new float3(2 + 1f/3f,3 + 2f/3f,4), new float3(2,3,4), new float3(3,4,4)),
+                new SoftwareTriangle(new float3(8,0,2), new float3(2,0,0), new float3(2,3,0), float3.UnitZ, 2, new float3(8 + 4f/3f,1,2), new float3(8,0,2), new float3(10,3,2)),
+                new SoftwareTriangle(new float3(8,0,2), new float3(2,3,0), new float3(0,3,0), float3.UnitZ, 3, new float3(8 + 2f/3f,2,2), new float3(8,0,2), new float3(10,3,2)),
+                new SoftwareTriangle(float3.Zero, new float3(1,0,0), new float3(1,1,0), float3.UnitZ, 4, new float3(2f/3f,1f/3f,0), float3.Zero, new float3(1,1,0)),
+                new SoftwareTriangle(float3.Zero, new float3(1,1,0), new float3(0,1,0), float3.UnitZ, 4, new float3(1f/3f,2f/3f,0), float3.Zero, new float3(1,1,0))
+            };
+            Assert.Equal(expected.Length, scene.Triangles.Length);
+            for (int index = 0; index < expected.Length; index++) {
+                AssertTriangle(expected[index], scene.Triangles[index]);
+            }
+            SoftwareMaterialData[] expectedMaterials = {
+                new SoftwareMaterialData(new float3(1,0,0), float3.Zero), new SoftwareMaterialData(new float3(0,1,0), float3.Zero),
+                new SoftwareMaterialData(new float3(0,0,1), float3.Zero), new SoftwareMaterialData(new float3(1,1,0), float3.Zero),
+                new SoftwareMaterialData(float3.One, float3.One)
+            };
+            Assert.Equal(expectedMaterials, scene.Materials);
+            Assert.Equal(2, source.LoadCount);
+            Assert.Equal(2, source.DisposedCount);
+        }
+
+        /// <summary>Rejects element-count overflow before a truncated array length can reach emission.</summary>
+        [Theory]
+        [InlineData(int.MaxValue - 1, 1, 1, int.MaxValue)]
+        [InlineData(1, int.MaxValue, 2, -1)]
+        [InlineData(int.MaxValue, 1, 1, -1)]
+        public void Instance_element_count_checks_the_array_length_boundary(int current, int perInstance, int instances, int expected) {
+            System.Reflection.MethodInfo count = typeof(SoftwareTraceScene).GetMethod("CountInstanceElements", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(count);
+            if (expected < 0) {
+                System.Reflection.TargetInvocationException error = Assert.Throws<System.Reflection.TargetInvocationException>(() => count.Invoke(null, new object[] { current, perInstance, instances }));
+                Assert.IsType<InvalidOperationException>(error.InnerException);
+            } else {
+                Assert.Equal(expected, count.Invoke(null, new object[] { current, perInstance, instances }));
+            }
+        }
+
+        /// <summary>Exercises the real emitter's write boundary without a production test hook.</summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Emission_rejects_a_destination_smaller_than_the_validated_geometry(int capacity) {
+            using SceneFixture fixture = new SceneFixture();
+            SceneAssetReference reference = SceneAssetReferenceFactory.CreateFileSystemModel("models/quad.hasset");
+            Entity entity = fixture.AddModel(reference, new SoftwareMaterial());
+            SoftwareModelComponent component = entity.Components.OfType<SoftwareModelComponent>().Single();
+            Type instanceType = typeof(SoftwareTraceScene).GetNestedType("ModelInstance", System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(instanceType);
+            object instance = Activator.CreateInstance(instanceType, new object[] { entity, component });
+            System.Reflection.MethodInfo emit = typeof(SoftwareTraceScene).GetMethod("EmitTriangles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.NotNull(emit);
+            using ModelAsset asset = CreateTriangleAsset16();
+            object[] arguments = { asset, instance, 0, new SoftwareTriangle[capacity], 0 };
+
+            System.Reflection.TargetInvocationException error = Assert.Throws<System.Reflection.TargetInvocationException>(() => emit.Invoke(null, arguments));
+
+            InvalidOperationException failure = Assert.IsType<InvalidOperationException>(error.InnerException);
+            Assert.Contains("count", failure.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Documents load-first error ordering while proving rollback before any validation/emission.</summary>
+        [Fact]
+        public void Later_source_failure_precedes_validation_of_already_retained_models() {
+            using SceneFixture fixture = new SceneFixture();
+            SceneAssetReference first = SceneAssetReferenceFactory.CreateFileSystemModel("models/invalid.hasset");
+            SceneAssetReference second = SceneAssetReferenceFactory.CreateFileSystemModel("models/source-failure.hasset");
+            FakeSoftwareModelAssetSource source = new FakeSoftwareModelAssetSource();
+            source.Register(first, () => CreateInvalidAsset(1));
+            source.Register(second, () => throw new InvalidOperationException("Injected second load failure."));
+            fixture.AddModel(first, new SoftwareMaterial());
+            fixture.AddModel(second, EmitterMaterial());
+
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => SoftwareTraceScene.Build(fixture.Entities, source));
+
+            Assert.Equal("Injected second load failure.", error.Message);
+            Assert.Equal(1, source.LoadCount);
+            Assert.Equal(1, source.DisposedCount);
+        }
+
+        static ModelAsset CreateRawHeavyQuad() {
+            ModelAsset asset = CreateTriangleAsset16();
+            asset.Normals = new float3[1024];
+            return asset;
+        }
+
+        static void AssertTriangle(SoftwareTriangle expected, SoftwareTriangle actual) {
+            AssertVector(expected.P0, actual.P0);
+            AssertVector(expected.Edge1, actual.Edge1);
+            AssertVector(expected.Edge2, actual.Edge2);
+            AssertVector(expected.GeometricNormal, actual.GeometricNormal);
+            Assert.Equal(expected.MaterialIndex, actual.MaterialIndex);
+            AssertVector(expected.Centroid, actual.Centroid);
+            AssertVector(expected.BoundsMin, actual.BoundsMin);
+            AssertVector(expected.BoundsMax, actual.BoundsMax);
+        }
+
         static ModelAsset CreateCubeAsset() {
             return new ModelAsset {
                 Positions = new[] {
@@ -635,9 +829,9 @@ namespace DemoDisc.Raytracing.tests {
         }
 
         static void AssertVector(float3 expected, float3 actual) {
-            Assert.InRange(Math.Abs(expected.X - actual.X), 0f, 0.0001f);
-            Assert.InRange(Math.Abs(expected.Y - actual.Y), 0f, 0.0001f);
-            Assert.InRange(Math.Abs(expected.Z - actual.Z), 0f, 0.0001f);
+            Assert.InRange(Math.Abs((double)(expected.X - actual.X)), 0d, 0.0001d);
+            Assert.InRange(Math.Abs((double)(expected.Y - actual.Y)), 0d, 0.0001d);
+            Assert.InRange(Math.Abs((double)(expected.Z - actual.Z)), 0d, 0.0001d);
         }
 
         sealed class SceneFixture : IDisposable {

@@ -221,7 +221,7 @@ namespace DemoDisc.Raytracing {
         /// <param name="triangleOrder">Triangle-order array owned by the BVH.</param>
         /// <param name="maximumDepth">Maximum root-relative build depth.</param>
         /// <param name="sourceTriangles">Exact source triangle array retained by reference for traversal identity validation.</param>
-        SoftwareBvh([NativeTakesOwnership] SoftwareBvhNode[] nodes, [NativeTakesOwnership] int[] triangleOrder, int maximumDepth, SoftwareTriangle[] sourceTriangles) {
+        SoftwareBvh([NativeTakesOwnership] SoftwareBvhNode[] nodes, [NativeTakesOwnership] int[] triangleOrder, int maximumDepth, [NativeRetainsBorrow] SoftwareTriangle[] sourceTriangles) {
             NativeOwnership.Release(ref this.nodes);
             this.nodes = nodes;
             NativeOwnership.Release(ref this.triangleOrder);
@@ -236,24 +236,30 @@ namespace DemoDisc.Raytracing {
         /// <param name="triangles">Validated triangles to index; the caller retains ownership and must keep this exact array instance and its contents immutable for the BVH lifetime.</param>
         /// <returns>A compact deterministic BVH owning only its nodes and order array.</returns>
         [NativeOwnedReturn]
-        public static SoftwareBvh Build(SoftwareTriangle[] triangles) {
+        public static SoftwareBvh Build([NativeRetainsBorrow] SoftwareTriangle[] triangles) {
+            return BuildRange(triangles, 0, triangles == null ? 0 : triangles.Length);
+        }
+
+        /// <summary>Builds acceleration over a borrowed immutable slice, retaining absolute triangle indices.</summary>
+        [NativeOwnedReturn]
+        public static SoftwareBvh BuildRange([NativeRetainsBorrow] SoftwareTriangle[] triangles, int start, int count) {
             if (triangles == null) {
                 throw new ArgumentNullException(nameof(triangles));
             }
-            if (triangles.Length == 0) {
+            if (count <= 0 || start < 0 || start > triangles.Length - count) {
                 throw new ArgumentException("A software BVH requires at least one triangle.", nameof(triangles));
             }
 
-            int[] order = new int[triangles.Length];
+            int[] order = new int[count];
             for (int i = 0; i < order.Length; i++) {
-                order[i] = i;
+                order[i] = start + i;
             }
 
-            int nodeCount = CountNodes(triangles.Length);
+            int nodeCount = CountNodes(count);
             SoftwareBvhNode[] nodes = new SoftwareBvhNode[nodeCount];
             int nextNodeIndex = 1;
             int maximumDepth = 0;
-            BuildNode(triangles, order, nodes, 0, 0, triangles.Length, 0, ref nextNodeIndex, ref maximumDepth);
+            BuildNode(triangles, order, nodes, 0, 0, count, 0, ref nextNodeIndex, ref maximumDepth);
             if (nextNodeIndex != nodeCount) {
                 throw new InvalidOperationException("The deterministic BVH node prepass did not match its build.");
             }
@@ -330,21 +336,21 @@ namespace DemoDisc.Raytracing {
         /// <param name="count">Number of order slots.</param>
         /// <returns>Zero for X, one for Y, or two for Z.</returns>
         static int SelectLargestCentroidAxis(SoftwareTriangle[] triangles, int[] order, int start, int count) {
-            SoftwareTriangle first = triangles[order[start]];
-            float minX = (float)(first.Centroid.X);
+            float3 firstCentroid = triangles[order[start]].Centroid;
+            float minX = (float)(firstCentroid.X);
             float maxX = minX;
-            float minY = (float)(first.Centroid.Y);
+            float minY = (float)(firstCentroid.Y);
             float maxY = minY;
-            float minZ = (float)(first.Centroid.Z);
+            float minZ = (float)(firstCentroid.Z);
             float maxZ = minZ;
             for (int i = 1; i < count; i++) {
-                SoftwareTriangle triangle = triangles[order[start + i]];
-                if (triangle.Centroid.X < minX) minX = (float)(triangle.Centroid.X);
-                if (triangle.Centroid.X > maxX) maxX = (float)(triangle.Centroid.X);
-                if (triangle.Centroid.Y < minY) minY = (float)(triangle.Centroid.Y);
-                if (triangle.Centroid.Y > maxY) maxY = (float)(triangle.Centroid.Y);
-                if (triangle.Centroid.Z < minZ) minZ = (float)(triangle.Centroid.Z);
-                if (triangle.Centroid.Z > maxZ) maxZ = (float)(triangle.Centroid.Z);
+                float3 centroid = triangles[order[start + i]].Centroid;
+                if (centroid.X < minX) minX = (float)(centroid.X);
+                if (centroid.X > maxX) maxX = (float)(centroid.X);
+                if (centroid.Y < minY) minY = (float)(centroid.Y);
+                if (centroid.Y > maxY) maxY = (float)(centroid.Y);
+                if (centroid.Z < minZ) minZ = (float)(centroid.Z);
+                if (centroid.Z > maxZ) maxZ = (float)(centroid.Z);
             }
 
             float xExtent = maxX - minX;
@@ -454,19 +460,30 @@ namespace DemoDisc.Raytracing {
         /// <param name="count">Number of order slots.</param>
         /// <returns>Union bounds for the range.</returns>
         static SoftwareBounds ComputeRangeBounds(SoftwareTriangle[] triangles, int[] order, int start, int count) {
-            SoftwareTriangle first = triangles[order[start]];
-            float3 minimum = first.BoundsMin;
-            float3 maximum = first.BoundsMax;
+            SoftwareBounds first = ComputeTraversalBounds(triangles[order[start]]);
+            float3 minimum = first.Min;
+            float3 maximum = first.Max;
             for (int i = 1; i < count; i++) {
-                SoftwareTriangle triangle = triangles[order[start + i]];
-                minimum = new float3(
-                    Math.Min((double)(minimum.X), (double)(triangle.BoundsMin.X)),
-                    Math.Min((double)(minimum.Y), (double)(triangle.BoundsMin.Y)),
-                    Math.Min((double)(minimum.Z), (double)(triangle.BoundsMin.Z)));
-                maximum = new float3(
-                    Math.Max((double)(maximum.X), (double)(triangle.BoundsMax.X)),
-                    Math.Max((double)(maximum.Y), (double)(triangle.BoundsMax.Y)),
-                    Math.Max((double)(maximum.Z), (double)(triangle.BoundsMax.Z)));
+                SoftwareBounds bounds = ComputeTraversalBounds(triangles[order[start + i]]);
+                minimum = float3.Min(minimum, bounds.Min);
+                maximum = float3.Max(maximum, bounds.Max);
+            }
+            return new SoftwareBounds(minimum, maximum);
+        }
+
+        /// <summary>Encloses the unchanged scalar kernel's accepted barycentric region as well as rounded endpoints.</summary>
+        /// <param name="triangle">Immutable stored ray geometry.</param>
+        /// <returns>Finite traversal bounds; no geometric data or ray tolerance is changed.</returns>
+        internal static SoftwareBounds ComputeTraversalBounds(SoftwareTriangle triangle) {
+            // Accepted u/v can extend beyond a vertex by up to twice BarycentricEpsilon.
+            // Scale each edge before summation so large finite edges do not overflow abs(e1)+abs(e2).
+            float3 padding = float3.Abs(triangle.Edge1) * (2f * BarycentricEpsilon)
+                + float3.Abs(triangle.Edge2) * (2f * BarycentricEpsilon);
+            float3 minimum = triangle.BoundsMin - padding;
+            float3 maximum = triangle.BoundsMax + padding;
+            if (!RealEvaluation.IsFinite(minimum.X) || !RealEvaluation.IsFinite(minimum.Y) || !RealEvaluation.IsFinite(minimum.Z)
+                || !RealEvaluation.IsFinite(maximum.X) || !RealEvaluation.IsFinite(maximum.Y) || !RealEvaluation.IsFinite(maximum.Z)) {
+                throw new ArgumentOutOfRangeException(nameof(triangle), "Software triangle geometry cannot form finite conservative traversal bounds.");
             }
             return new SoftwareBounds(minimum, maximum);
         }
@@ -492,7 +509,7 @@ namespace DemoDisc.Raytracing {
         /// <param name="hit">Nearest intersection details, or default when there is no hit.</param>
         /// <param name="triangleIndex">Nearest original triangle index, or -1 when there is no hit.</param>
         /// <returns>True when one indexed triangle intersects the ray in the supplied range.</returns>
-        public bool Intersect(SoftwareTriangle[] triangles, ref SoftwareRay ray, float minimumDistance, float maximumDistance, int[] traversalStack, out SoftwareHit hit, out int triangleIndex) {
+        public bool Intersect(SoftwareTriangle[] triangles, ref SoftwareRay ray, float minimumDistance, float maximumDistance, int[] traversalStack, out SoftwareHit hit, out int triangleIndex, float determinantScale = 1f, int skipFirst = -1, int skipSecond = -1) {
             hit = default;
             triangleIndex = -1;
             if (disposed) {
@@ -539,8 +556,9 @@ namespace DemoDisc.Raytracing {
                             throw new InvalidOperationException("The supplied triangles do not match the software BVH order.");
                         }
 
+                        if (originalIndex == skipFirst || originalIndex == skipSecond) continue;
                         SoftwareTriangle triangle = triangles[originalIndex];
-                        if (!IntersectTriangle(ref ray, ref triangle, minimumDistance, nearestDistance, out SoftwareHit candidate)) {
+                        if (!IntersectTriangleScaled(ref ray, ref triangle, minimumDistance, nearestDistance, determinantScale, out SoftwareHit candidate)) {
                             continue;
                         }
                         if (triangleIndex < 0 || candidate.Distance < nearestDistance || (candidate.Distance == nearestDistance && originalIndex < triangleIndex)) {
@@ -590,6 +608,11 @@ namespace DemoDisc.Raytracing {
         /// <param name="hit">Intersection details when the method returns true; default otherwise.</param>
         /// <returns>True when the ray intersects the triangle inside the supplied forward ray-parameter range.</returns>
         public static bool IntersectTriangle(ref SoftwareRay ray, ref SoftwareTriangle triangle, float minimumDistance, float maximumDistance, out SoftwareHit hit) {
+            return IntersectTriangleScaled(ref ray, ref triangle, minimumDistance, maximumDistance, 1f, out hit);
+        }
+
+        /// <summary>Applies the world determinant cutoff to an unnormalized local-space ray.</summary>
+        internal static bool IntersectTriangleScaled(ref SoftwareRay ray, ref SoftwareTriangle triangle, float minimumDistance, float maximumDistance, float determinantScale, out SoftwareHit hit) {
             hit = default;
             if (float.IsNaN(minimumDistance) || float.IsNaN(maximumDistance) || minimumDistance > maximumDistance || maximumDistance < 0f) {
                 return false;
@@ -597,7 +620,7 @@ namespace DemoDisc.Raytracing {
 
             float3 pVector = float3.Cross(ray.Direction, triangle.Edge2);
             float determinant = (float)(float3.Dot(triangle.Edge1, pVector));
-            if (Math.Abs(determinant) <= DeterminantEpsilon) {
+            if (Math.Abs(determinant) * determinantScale <= DeterminantEpsilon) {
                 return false;
             }
 

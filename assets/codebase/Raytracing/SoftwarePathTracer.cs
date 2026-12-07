@@ -6,8 +6,8 @@ namespace DemoDisc.Raytracing {
     /// Describes one validated CPU-trace image resolution and its accumulator footprint.
     /// </summary>
     public readonly struct SoftwareTraceResolution {
-        /// <summary>Bytes owned by one accumulated float3 pixel.</summary>
-        public const int AccumulatorBytesPerPixel = 12;
+        /// <summary>Payload bytes of one accumulated float3 pixel at the build-selected Real storage width.</summary>
+        public static int AccumulatorBytesPerPixel { get { return 3 * (RealRepresentation.StorageBits / 8); } }
 
         /// <summary>Image width in pixels.</summary>
         public int Width { get; }
@@ -18,7 +18,7 @@ namespace DemoDisc.Raytracing {
         /// <summary>Total number of image pixels.</summary>
         public int PixelCount { get; }
 
-        /// <summary>Exact byte count of the float3 accumulation array.</summary>
+        /// <summary>Payload byte count of the float3 accumulation array, excluding array and allocator overhead.</summary>
         public long AccumulatorBytes { get; }
 
         /// <summary>
@@ -49,7 +49,7 @@ namespace DemoDisc.Raytracing {
         /// <summary>
         /// Resolves the fixed showcase resolution for one supported platform identifier.
         /// </summary>
-        /// <param name="platformId">Ordinal platform identifier; matching is case-insensitive.</param>
+        /// <param name="platformId">Platform identifier or an existing PS3/Vita runtime name; matching is case-insensitive.</param>
         /// <returns>128x96 for PS1, 256x192 for DS, otherwise 320x240 for a supported platform; matching is case-insensitive.</returns>
         public static SoftwareTraceResolution ForPlatform(string platformId) {
             if (platformId == null) {
@@ -63,7 +63,7 @@ namespace DemoDisc.Raytracing {
                 return new SoftwareTraceResolution(128, 96);
             }
 
-            if (string.Equals(platformId, "3ds", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "gamecube", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "ps2", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "psp", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "psvita", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "switch", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "wii", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "wiiu", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "windows", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "linux", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "ios", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "webgpu", StringComparison.OrdinalIgnoreCase)) {
+            if (string.Equals(platformId, "3ds", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "gamecube", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "ps2", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "ps3", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "PlayStation 3", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "psp", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "psvita", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "PS Vita", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "switch", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "wii", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "wiiu", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "windows", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "linux", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "ios", StringComparison.OrdinalIgnoreCase) || string.Equals(platformId, "webgpu", StringComparison.OrdinalIgnoreCase)) {
                 return new SoftwareTraceResolution(320, 240);
             }
 
@@ -491,6 +491,7 @@ namespace DemoDisc.Raytracing {
         /// BVH borrowed from the trace scene owner.
         /// </summary>
         readonly SoftwareBvh bvh;
+        readonly SoftwareTraceScene scene;
 
         /// <summary>
         /// One worker-owned reusable traversal stack borrowed from the caller.
@@ -662,6 +663,13 @@ namespace DemoDisc.Raytracing {
         /// <param name="areaLight">Explicit rectangular area light.</param>
         /// <param name="bvh">Built BVH over the exact triangle array.</param>
         /// <param name="traversalStack">Caller-owned scratch with fixed BVH capacity.</param>
+        public SoftwarePathTracer(SoftwareTraceScene scene, int[] traversalStack) {
+            if (scene == null) throw new ArgumentNullException(nameof(scene));
+            if (traversalStack == null || traversalStack.Length < SoftwareBvh.TraversalStackCapacity) throw new ArgumentException("Invalid traversal stack.", nameof(traversalStack));
+            SoftwarePathSampler.ValidateLightGeometry(scene.AreaLight);
+            this.scene = scene; this.materials = scene.Materials; this.areaLight = scene.AreaLight; this.traversalStack = traversalStack;
+        }
+
         public SoftwarePathTracer(SoftwareTriangle[] triangles, SoftwareMaterialData[] materials, SoftwareAreaLight areaLight, SoftwareBvh bvh, int[] traversalStack) {
             ValidateSceneInputs(triangles, materials, areaLight, bvh, traversalStack);
             this.triangles = triangles;
@@ -884,13 +892,16 @@ namespace DemoDisc.Raytracing {
             bool previousSpecular = false;
             for (int bounce = 0; bounce < MaximumPathBounces; bounce++) {
                 rayCount++;
-                if (!bvh.Intersect(triangles, ref ray, RayEpsilon, float.PositiveInfinity, traversalStack, out SoftwareHit hit, out int triangleIndex)) {
+                SoftwareHit hit; int triangleIndex; int materialIndex;
+                bool found;
+                if (scene != null) found = scene.Intersect(ref ray, RayEpsilon, float.PositiveInfinity, traversalStack, out hit, out triangleIndex, out materialIndex);
+                else { found = bvh.Intersect(triangles, ref ray, RayEpsilon, float.PositiveInfinity, traversalStack, out hit, out triangleIndex); materialIndex = found ? triangles[triangleIndex].MaterialIndex : -1; }
+                if (!found) {
                     return radiance;
                 }
 
-                SoftwareTriangle triangle = triangles[triangleIndex];
-                SoftwareMaterialData material = materials[triangle.MaterialIndex];
-                float3 orientedNormal = OrientAgainstIncoming(triangle.GeometricNormal, ray.Direction);
+                SoftwareMaterialData material = materials[materialIndex];
+                float3 orientedNormal = OrientAgainstIncoming(hit.GeometricNormal, ray.Direction);
 
                 if (HasEmission(material.Emission)) {
                     if (bounce == 0 || previousSpecular) {
@@ -910,11 +921,11 @@ namespace DemoDisc.Raytracing {
                     } else {
                         float radianceWeight;
                         float branchSample = SoftwarePathSampler.Sample01(pixelX, pixelY, completedPass, bounce, 4);
-                        SoftwareSpecularScattering.SampleDielectric(ray.Direction, triangle.GeometricNormal, material.IndexOfRefraction, branchSample, out specularDirection, out radianceWeight);
+                        SoftwareSpecularScattering.SampleDielectric(ray.Direction, hit.GeometricNormal, material.IndexOfRefraction, branchSample, out specularDirection, out radianceWeight);
                         throughput = Scale(throughput, radianceWeight);
                     }
-                    float offsetSide = float3.Dot(specularDirection, triangle.GeometricNormal) >= 0f ? 1f : -1f;
-                    float3 specularOrigin = Add(hit.Position, Scale(triangle.GeometricNormal, RayEpsilon * offsetSide));
+                    float offsetSide = float3.Dot(specularDirection, hit.GeometricNormal) >= 0f ? 1f : -1f;
+                    float3 specularOrigin = Add(hit.Position, Scale(hit.GeometricNormal, RayEpsilon * offsetSide));
                     if (!IsFinite(specularDirection) || !IsFinite(specularOrigin) || !IsFinite(throughput)) {
                         return DiscardSample();
                     }
@@ -979,7 +990,7 @@ namespace DemoDisc.Raytracing {
                         float shadowMaximum = shadowDistance - RayEpsilon;
                         SoftwareRay shadowRay = new SoftwareRay(shadowOrigin, shadowDirection);
                         rayCount++;
-                        bool blocked = bvh.Intersect(triangles, ref shadowRay, RayEpsilon, shadowMaximum, traversalStack, out _, out _);
+                        bool blocked = scene != null ? scene.Intersect(ref shadowRay, RayEpsilon, shadowMaximum, traversalStack, out _, out _, out _, true) : bvh.Intersect(triangles, ref shadowRay, RayEpsilon, shadowMaximum, traversalStack, out _, out _);
                         if (!blocked) {
                             float3 direct = MultiplyColor(throughput, material.DiffuseColor);
                             direct = MultiplyColor(direct, sampledLight.Emission);

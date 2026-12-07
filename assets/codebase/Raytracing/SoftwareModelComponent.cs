@@ -25,6 +25,14 @@ namespace DemoDisc.Raytracing {
     /// Stores one authored software-path-tracer model reference and its material descriptions.
     /// </summary>
     public sealed class SoftwareModelComponent : Component {
+        /// <summary>Owns the nested material values created for this component by scene deserialization.</summary>
+        [NativeOwnedMember]
+        SoftwareMaterial[] materials;
+
+        /// <summary>Owns the optional nested scattering values created for this component.</summary>
+        [NativeOwnedMember]
+        SoftwareScatteringMaterial[] scattering;
+
         /// <summary>
         /// Gets or sets the authored model reference used by the software path tracer.
         /// </summary>
@@ -32,15 +40,54 @@ namespace DemoDisc.Raytracing {
         public SceneAssetReference ModelReference { get; set; }
 
         /// <summary>
-        /// Gets or sets the authored materials used by the software path tracer.
+        /// Borrows the authored materials; assigning an array transfers ownership of its container and elements to this component.
         /// </summary>
-        public SoftwareMaterial[] Materials { get; set; } = Array.Empty<SoftwareMaterial>();
+        [NativeBorrowedReturn]
+        public SoftwareMaterial[] Materials {
+            get => materials ?? Array.Empty<SoftwareMaterial>();
+            [param: NativeTakesOwnership]
+            set {
+                if (materials == value) {
+                    return;
+                }
+                if (materials != Array.Empty<SoftwareMaterial>()) {
+                    NativeOwnership.DeleteItemsAndRelease(ref materials);
+                }
+                materials = value;
+            }
+        }
 
         /// <summary>
-        /// Gets or sets optional scattering overrides aligned with Materials. An empty array keeps every material diffuse.
+        /// Borrows optional scattering overrides aligned with Materials. Assigning an array transfers ownership of its container and elements.
+        /// An empty array keeps every material diffuse.
         /// This append-only component field preserves the original unframed nested SoftwareMaterial payload.
         /// </summary>
         [ScenePersistenceAppend(0)]
-        public SoftwareScatteringMaterial[] Scattering { get; set; } = Array.Empty<SoftwareScatteringMaterial>();
+        [NativeBorrowedReturn]
+        public SoftwareScatteringMaterial[] Scattering {
+            get => scattering ?? Array.Empty<SoftwareScatteringMaterial>();
+            [param: NativeTakesOwnership]
+            set {
+                if (scattering == value) {
+                    return;
+                }
+                if (scattering != Array.Empty<SoftwareScatteringMaterial>()) {
+                    NativeOwnership.DeleteItemsAndRelease(ref scattering);
+                }
+                scattering = value;
+            }
+        }
+
+        /// <summary>Releases component-owned nested values while leaving the borrowed model reference untouched.</summary>
+        public override void Dispose() {
+            // Array.Empty is a borrowed static sentinel in the native runtime, not an owned allocation.
+            if (materials != Array.Empty<SoftwareMaterial>()) {
+                NativeOwnership.DeleteItemsAndRelease(ref materials);
+            }
+            if (scattering != Array.Empty<SoftwareScatteringMaterial>()) {
+                NativeOwnership.DeleteItemsAndRelease(ref scattering);
+            }
+            base.Dispose();
+        }
     }
 }
