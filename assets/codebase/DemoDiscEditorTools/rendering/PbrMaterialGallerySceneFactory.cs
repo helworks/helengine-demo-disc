@@ -109,7 +109,7 @@ namespace DemoDisc.EditorTools {
             entity.LocalPosition = new float3(0f, 10f, 16f);
             entity.LocalScale = float3.One;
             entity.LocalOrientation = orientation;
-            entity.AddComponent(new CameraComponent {
+            CameraComponent camera = new CameraComponent {
                 CameraDrawOrder = 0,
                 LayerMask = EditorLayerMasks.SceneObjects,
                 Viewport = new float4(0f, 0f, 1f, 1f),
@@ -127,7 +127,24 @@ namespace DemoDisc.EditorTools {
                     ShadowDistance = 40f,
                     PostProcessTier = PostProcessTier.Disabled
                 }
-            });
+            };
+            entity.AddComponent(camera);
+
+            // Keep the nearby sphere/floor surfaces distinct in Tiny3D's fixed-point Z.
+            // The Gallery camera has ample clearance; other platforms keep the common near plane.
+            EntitySaveComponent save = null;
+            for (int index = 0; index < entity.Components.Count; index++) {
+                if (entity.Components[index] is EntitySaveComponent state) save = state;
+            }
+            if (save == null) throw new InvalidOperationException("Gallery camera requires editor save state.");
+            save.OverrideLevelOrder = DemoDiscOverrideScopes.CreateGroupFirstLevelOrder();
+            ComponentPlatformEditingService platformEditing = new ComponentPlatformEditingService();
+            CameraComponent n64Camera = (CameraComponent)platformEditing.EnsureScopeOverrideComponent(
+                camera, save, DemoDiscOverrideScopes.Nintendo64);
+            n64Camera.NearPlaneDistance = 1f;
+            platformEditing.MarkScopePropertyOverride(camera, save, DemoDiscOverrideScopes.Nintendo64, nameof(CameraComponent.NearPlaneDistance));
+            platformEditing.PersistScopeOverride(camera, n64Camera, save, DemoDiscOverrideScopes.Nintendo64);
+
             entity.AddComponent(new DemoDisc.rendering.DemoDiscOrbitCameraComponent {
                 OrbitCenter = float3.Zero,
                 AutoYawSpeedRadians = 0.08f
@@ -270,12 +287,41 @@ namespace DemoDisc.EditorTools {
             entity.LocalPosition = localPosition;
             entity.LocalScale = new float3(SphereScale, SphereScale, SphereScale);
             entity.LocalOrientation = float4.Identity;
-            entity.AddComponent(new MeshComponent {
+            MeshComponent mesh = new MeshComponent {
                 Model = sphereModel,
                 Materials = new[] { material },
                 RenderOrder3D = 0
-            });
+            };
+            entity.AddComponent(mesh);
+            ConfigureNintendoDsRenderMesh(entity, mesh);
             return entity;
+        }
+
+        /// <summary>
+        /// Authors a DS-only render sphere that fits all twenty-five instances into the geometry RAM budget.
+        /// The common sphere and every other platform retain their original mesh.
+        /// </summary>
+        /// <param name="entity">Gallery sphere owning the editor persistence state.</param>
+        /// <param name="mesh">Mesh whose DS render variant receives the lower tessellation.</param>
+        void ConfigureNintendoDsRenderMesh(Entity entity, MeshComponent mesh) {
+            EntitySaveComponent save = null;
+            for (int index = 0; index < entity.Components.Count; index++) {
+                if (entity.Components[index] is EntitySaveComponent state) save = state;
+            }
+            if (save == null) throw new InvalidOperationException("Gallery sphere requires editor save state.");
+            save.OverrideLevelOrder = DemoDiscOverrideScopes.CreateGroupFirstLevelOrder();
+            EditorOverrideScope dsScope = DemoDiscOverrideScopes.DualScreen
+                .Append(new EditorOverrideScopeStep(SceneOverrideScopeStepKind.Platform, "ds"));
+            // 25 * 48 triangles + 2 floor triangles leaves 846 polygon slots and
+            // at least 2538 submitted vertex slots available for UI and other frame geometry.
+            MeshComponentModifier reduction = new MeshComponentModifier(MeshComponentModifier.ReduceKind) {
+                ReductionEnabled = true,
+                MaximumVertices = 45,
+                MaximumIndices = 144,
+                SphereRings = 4,
+                SphereSectors = 8
+            };
+            new MeshComponentModifierStackService().SetStack(save.GetOrCreateComponentState(mesh), dsScope, new[] { reduction });
         }
 
         /// <summary>

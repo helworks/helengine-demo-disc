@@ -187,9 +187,10 @@ namespace DemoDisc.EditorTools {
                 ShadowStrength = 1f
             };
             entity.AddComponent(spotlight);
-            // These targets accept the sun but cannot package spotlights. Retain the owner and its identity.
+            // DC/N64 cannot package this spotlight. Xbox shader builds preserve its authored data,
+            // while the bounded native adaptation uses only the first directional light.
             PlatformSceneAuthoringHelperService platformAuthoring = new PlatformSceneAuthoringHelperService();
-            foreach (string platformId in new[] { "dc", "xbox", "n64" }) {
+            foreach (string platformId in new[] { "dc", "n64" }) {
                 platformAuthoring.ExcludeComponentFromScope((EditorEntity)entity, spotlight, EditorOverrideScope.ForPlatform(platformId));
             }
             return entity;

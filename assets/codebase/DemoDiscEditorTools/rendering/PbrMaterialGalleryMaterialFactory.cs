@@ -79,10 +79,14 @@ namespace DemoDisc.EditorTools {
         const string VertexColorModeFieldId = "vertex-color-mode";
         const string LightingModeFieldId = "lighting-mode";
 
-        /// <summary>
-        /// Stable base color shared by every gallery sphere on Windows and PSP, where metallic and roughness alone drive the visual difference.
-        /// </summary>
-        const string SharedBaseColor = "#B0B0B0FF";
+        /// <summary>Opaque authored colors shared by every platform in stable M/R row-major order.</summary>
+        static readonly string[] GalleryBaseColors = new[] {
+            "#DB4242FF", "#42DB6FFF", "#9B42DBFF", "#DBC842FF", "#42C2DBFF",
+            "#DB4295FF", "#68DB42FF", "#4842DBFF", "#DB7542FF", "#42DBA2FF",
+            "#CF42DBFF", "#BBDB42FF", "#428EDBFF", "#DB4262FF", "#42DB4FFF",
+            "#7C42DBFF", "#DBA842FF", "#42DBD5FF", "#DB42B5FF", "#88DB42FF",
+            "#425BDBFF", "#DB5542FF", "#42DB82FF", "#AF42DBFF", "#DBDB42FF"
+        };
 
         /// <summary>
         /// Relative project folder used for the generated PBR gallery materials.
@@ -93,6 +97,7 @@ namespace DemoDisc.EditorTools {
         /// Service used to persist generated authored material assets plus their per-platform material settings.
         /// </summary>
         readonly IEditorProjectAuthoringSession AuthoringSession;
+        readonly EditorAuthoringTransaction Transaction;
         readonly GeneratedMaterialAssetWriteService MaterialWriteService;
 
         /// <summary>
@@ -100,6 +105,7 @@ namespace DemoDisc.EditorTools {
         /// </summary>
         public PbrMaterialGalleryMaterialFactory(IEditorProjectAuthoringSession authoringSession, EditorAuthoringTransaction transaction) {
             AuthoringSession = authoringSession ?? throw new ArgumentNullException(nameof(authoringSession));
+            Transaction = transaction ?? throw new ArgumentNullException(nameof(transaction));
             MaterialWriteService = new GeneratedMaterialAssetWriteService(AuthoringSession, transaction);
         }
 
@@ -146,6 +152,8 @@ namespace DemoDisc.EditorTools {
                 throw new ArgumentException("Project root path must be provided.", nameof(projectRootPath));
             }
 
+            XboxSimpleLitMaterialAuthoring.WriteShader(AuthoringSession, Transaction, projectRootPath, false);
+
             for (int metallicIndex = 0; metallicIndex < MetallicSteps; metallicIndex++) {
                 for (int roughnessIndex = 0; roughnessIndex < RoughnessSteps; roughnessIndex++) {
                     WriteMaterialAsset(projectRootPath, metallicIndex, roughnessIndex);
@@ -186,24 +194,7 @@ namespace DemoDisc.EditorTools {
                 ReceivesShadows = true
             };
             ShaderAsset shaderAsset = AuthoringSession.LoadBuiltInShaderAsset(StandardShaderSourceFileName);
-            materialAsset.ConstantBuffers = new[] {
-                new MaterialConstantBufferAsset {
-                    Name = StandardMaterialBaseColorDefaults.BaseColorBufferName,
-                    Data = StandardMaterialBaseColorDefaults.CreateConstantBufferData(ParseColor(SharedBaseColor))
-                },
-                new MaterialConstantBufferAsset {
-                    Name = StandardMaterialMetallicDefaults.MetallicBufferName,
-                    Data = StandardMaterialMetallicDefaults.CreateConstantBufferData(ResolveMetallic(metallicIndex))
-                },
-                new MaterialConstantBufferAsset {
-                    Name = StandardMaterialRoughnessDefaults.RoughnessBufferName,
-                    Data = StandardMaterialRoughnessDefaults.CreateConstantBufferData(ResolveRoughness(roughnessIndex))
-                },
-                new MaterialConstantBufferAsset {
-                    Name = StandardMaterialSpecularDefaults.SpecularBufferName,
-                    Data = StandardMaterialSpecularDefaults.CreateConstantBufferData(0.5f)
-                }
-            };
+            materialAsset.ConstantBuffers = CreateMaterialConstantBuffers(metallicIndex, roughnessIndex, ResolveBaseColor(metallicIndex, roughnessIndex));
 
             RuntimeMaterial runtimeMaterial = AuthoringSession.OwningCore.RenderManager3D.BuildMaterialFromRaw(materialAsset, shaderAsset);
             StandardMaterialTextureBindingDefaults.Apply(ShaderRuntimeMaterialAccess.Require(runtimeMaterial), AuthoringSession.OwningCore.RenderManager2D);
@@ -232,11 +223,12 @@ namespace DemoDisc.EditorTools {
             float roughness = ResolveRoughness(roughnessIndex);
             string metallicText = metallic.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
             string roughnessText = roughness.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-            string fallbackBaseColor = ResolveFallbackBaseColor(metallic);
+            string baseColor = ResolveBaseColor(metallicIndex, roughnessIndex);
 
             GeneratedMaterialAssetDefinition definition = new GeneratedMaterialAssetDefinition();
             definition.MaterialAsset = new ShaderMaterialAsset {
                 Id = CreateMaterialAssetId(metallicIndex, roughnessIndex),
+                ConstantBuffers = CreateMaterialConstantBuffers(metallicIndex, roughnessIndex, baseColor),
                 RenderState = new MaterialRenderState(),
                 CastsShadows = true,
                 ReceivesShadows = true
@@ -254,7 +246,19 @@ namespace DemoDisc.EditorTools {
             windowsSettings.SetFieldValue(DoubleSidedFieldId, "false");
             windowsSettings.SetFieldValue(CastsShadowFieldId, "true");
             windowsSettings.SetFieldValue(ReceivesShadowFieldId, "true");
-            windowsSettings.SetFieldValue(BaseColorFieldId, SharedBaseColor);
+            windowsSettings.SetFieldValue(BaseColorFieldId, baseColor);
+
+            GeneratedMaterialPlatformDefinition ps3Settings = definition.GetOrCreatePlatform("ps3");
+            ps3Settings.SchemaId = "ps3-standard-v1";
+            ps3Settings.SetFieldValue(BaseColorFieldId, baseColor);
+            ps3Settings.SetFieldValue(MetallicFieldId, metallicText);
+            ps3Settings.SetFieldValue(RoughnessFieldId, roughnessText);
+            ps3Settings.SetFieldValue(SpecularFieldId, "0.5");
+            ps3Settings.SetFieldValue(DoubleSidedFieldId, "false");
+            ps3Settings.SetFieldValue(VertexColorModeFieldId, "ignore");
+            ps3Settings.SetFieldValue(LightingModeFieldId, "lit");
+            ps3Settings.SetFieldValue(CastsShadowFieldId, "true");
+            ps3Settings.SetFieldValue(ReceivesShadowFieldId, "true");
 
             GeneratedMaterialPlatformDefinition webgpuSettings = definition.GetOrCreatePlatform("webgpu");
             webgpuSettings.SchemaId = WindowsMaterialSchemaId;
@@ -268,7 +272,7 @@ namespace DemoDisc.EditorTools {
             webgpuSettings.SetFieldValue(DoubleSidedFieldId, "false");
             webgpuSettings.SetFieldValue(CastsShadowFieldId, "true");
             webgpuSettings.SetFieldValue(ReceivesShadowFieldId, "true");
-            webgpuSettings.SetFieldValue(BaseColorFieldId, SharedBaseColor);
+            webgpuSettings.SetFieldValue(BaseColorFieldId, baseColor);
 
             GeneratedMaterialPlatformDefinition pspSettings = definition.GetOrCreatePlatform("psp");
             pspSettings.SchemaId = WindowsMaterialSchemaId;
@@ -282,16 +286,24 @@ namespace DemoDisc.EditorTools {
             pspSettings.SetFieldValue(DoubleSidedFieldId, "false");
             pspSettings.SetFieldValue(CastsShadowFieldId, "true");
             pspSettings.SetFieldValue(ReceivesShadowFieldId, "true");
-            pspSettings.SetFieldValue(BaseColorFieldId, SharedBaseColor);
+            pspSettings.SetFieldValue(BaseColorFieldId, baseColor);
+
+            GeneratedMaterialPlatformDefinition vitaSettings = definition.GetOrCreatePlatform("psvita");
+            vitaSettings.SchemaId = WindowsMaterialSchemaId;
+            vitaSettings.SetFieldValue(BaseColorFieldId, baseColor);
+            vitaSettings.SetFieldValue(MetallicFieldId, metallicText);
+            vitaSettings.SetFieldValue(RoughnessFieldId, roughnessText);
+            vitaSettings.SetFieldValue(SpecularFieldId, "0.5");
+            vitaSettings.SetFieldValue("parameter-contract", "2");
 
             // Keep all twenty-five objects and their authored PBR pairs. PS1 omits runtime
             // lighting so the low-poly gallery uses the flat packet pool instead of exhausting G3.
             GeneratedMaterialPlatformDefinition ps1Settings = definition.GetOrCreatePlatform("ps1");
             ps1Settings.SchemaId = Ps1MaterialSchemaId;
-            ps1Settings.SetFieldValue(LightingModeFieldId, "unlit");
+            ps1Settings.SetFieldValue(LightingModeFieldId, "vertex-lit");
             ps1Settings.SetFieldValue(AlphaModeFieldId, "opaque");
             ps1Settings.SetFieldValue(DoubleSidedFieldId, "false");
-            ps1Settings.SetFieldValue(BaseColorFieldId, fallbackBaseColor);
+            ps1Settings.SetFieldValue(BaseColorFieldId, baseColor);
 
             GeneratedMaterialPlatformDefinition ps2Settings = definition.GetOrCreatePlatform("ps2");
             ps2Settings.SchemaId = Ps2MaterialSchemaId;
@@ -299,34 +311,70 @@ namespace DemoDisc.EditorTools {
             ps2Settings.SetFieldValue(DoubleSidedFieldId, "false");
             ps2Settings.SetFieldValue(Ps2CastShadowsFieldId, "true");
             ps2Settings.SetFieldValue(VertexColorModeFieldId, "ignore");
-            ps2Settings.SetFieldValue(BaseColorFieldId, fallbackBaseColor);
+            ps2Settings.SetFieldValue(BaseColorFieldId, baseColor);
+
+            // Tiny3D retains the authored base color without claiming a metallic/roughness workflow.
+            GeneratedMaterialPlatformDefinition n64Settings = definition.GetOrCreatePlatform("n64");
+            n64Settings.SchemaId = "n64-standard-v1";
+            n64Settings.SetFieldValue(BaseColorFieldId, baseColor);
+            n64Settings.SetFieldValue(LightingModeFieldId, "lit");
+            n64Settings.SetFieldValue("transparency", "opaque");
 
             GeneratedMaterialPlatformDefinition gameCubeSettings = definition.GetOrCreatePlatform("gamecube");
             gameCubeSettings.SchemaId = GameCubeMaterialSchemaId;
             gameCubeSettings.SetFieldValue(DoubleSidedFieldId, "false");
             gameCubeSettings.SetFieldValue(VertexColorModeFieldId, "ignore");
-            gameCubeSettings.SetFieldValue(BaseColorFieldId, fallbackBaseColor);
+            gameCubeSettings.SetFieldValue(BaseColorFieldId, baseColor);
             gameCubeSettings.SetFieldValue(LightingModeFieldId, "lit");
 
             GeneratedMaterialPlatformDefinition dsSettings = definition.GetOrCreatePlatform("ds");
             dsSettings.SchemaId = DsMaterialSchemaId;
             dsSettings.SetFieldValue(DoubleSidedFieldId, "false");
             dsSettings.SetFieldValue(VertexColorModeFieldId, "ignore");
-            dsSettings.SetFieldValue(BaseColorFieldId, fallbackBaseColor);
+            dsSettings.SetFieldValue(BaseColorFieldId, baseColor);
             dsSettings.SetFieldValue(LightingModeFieldId, "lit");
 
+            XboxSimpleLitMaterialAuthoring.Configure(definition.GetOrCreatePlatform("xbox"), false, string.Empty, baseColor);
+            ConfigurePlatformColor(definition, "x360", "x360-opaque-unlit", baseColor);
+            ConfigurePlatformColor(definition, "wii", "wii-standard-textured", baseColor);
+            ConfigurePlatformColor(definition, "wiiu", "wiiu-standard-textured", baseColor);
+            ConfigurePlatformColor(definition, "3ds", "3ds-standard-textured", baseColor);
+            ConfigurePlatformColor(definition, "dc", "dc-standard-v1", baseColor);
             return definition;
         }
 
-        /// <summary>
-        /// Resolves a mid-gray fallback base color whose lightness scales with the authored metallic value, for platforms without metallic shading.
-        /// </summary>
-        /// <param name="metallic">Authored metallic scalar in the zero-to-one range.</param>
-        /// <returns>Fallback base color in <c>#RRGGBBAA</c> form.</returns>
-        static string ResolveFallbackBaseColor(float metallic) {
-            int channel = 60 + (int)Math.Round(140f * metallic);
-            string channelHex = channel.ToString("X2");
-            return "#" + channelHex + channelHex + channelHex + "FF";
+        /// <summary>Sets the authored color without changing a backend's existing default material family.</summary>
+        static void ConfigurePlatformColor(GeneratedMaterialAssetDefinition definition, string platformId, string schemaId, string baseColor) {
+            GeneratedMaterialPlatformDefinition settings = definition.GetOrCreatePlatform(platformId);
+            settings.SchemaId = schemaId;
+            settings.SetFieldValue(BaseColorFieldId, baseColor);
+        }
+
+        /// <summary>Resolves the same authored color for preview, cooked and native material paths.</summary>
+        static string ResolveBaseColor(int metallicIndex, int roughnessIndex) {
+            return GalleryBaseColors[ResolveIndex(metallicIndex, roughnessIndex)];
+        }
+
+        /// <summary>Preserves the complete common material data for platforms that inherit it.</summary>
+        static MaterialConstantBufferAsset[] CreateMaterialConstantBuffers(int metallicIndex, int roughnessIndex, string baseColor) {
+            return new[] {
+                new MaterialConstantBufferAsset {
+                    Name = StandardMaterialBaseColorDefaults.BaseColorBufferName,
+                    Data = StandardMaterialBaseColorDefaults.CreateConstantBufferData(ParseColor(baseColor))
+                },
+                new MaterialConstantBufferAsset {
+                    Name = StandardMaterialMetallicDefaults.MetallicBufferName,
+                    Data = StandardMaterialMetallicDefaults.CreateConstantBufferData(ResolveMetallic(metallicIndex))
+                },
+                new MaterialConstantBufferAsset {
+                    Name = StandardMaterialRoughnessDefaults.RoughnessBufferName,
+                    Data = StandardMaterialRoughnessDefaults.CreateConstantBufferData(ResolveRoughness(roughnessIndex))
+                },
+                new MaterialConstantBufferAsset {
+                    Name = StandardMaterialSpecularDefaults.SpecularBufferName,
+                    Data = StandardMaterialSpecularDefaults.CreateConstantBufferData(0.5f)
+                }
+            };
         }
 
         /// <summary>

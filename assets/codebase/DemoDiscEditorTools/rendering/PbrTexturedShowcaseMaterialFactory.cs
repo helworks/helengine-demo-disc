@@ -91,6 +91,8 @@ namespace DemoDisc.EditorTools {
                 throw new ArgumentException("Project root path must be provided.", nameof(projectRootPath));
             }
 
+            XboxSimpleLitMaterialAuthoring.WriteShader(assetAuthoringService, Transaction, projectRootPath, true);
+
             string metalDiffuseTextureAssetId = ResolveTextureAssetId(projectRootPath, MetalDiffuseTextureRelativePath, assetAuthoringService);
             string metalRoughnessTextureAssetId = ResolveTextureAssetId(projectRootPath, MetalRoughnessTextureRelativePath, assetAuthoringService);
             MaterialWriteService.WriteMaterial(
@@ -121,8 +123,30 @@ namespace DemoDisc.EditorTools {
             if (!File.Exists(sourceTexturePath)) {
                 throw new FileNotFoundException("PBR textured showcase source texture was not found.", sourceTexturePath);
             }
-            TextureAssetImportSettings settingsIntent = new TextureAssetImportSettings();
+            string settingsPath = sourceTexturePath + ".hasset";
+            TextureAssetImportSettings settingsIntent;
+            if (File.Exists(settingsPath)) {
+                using FileStream settingsInput = File.OpenRead(settingsPath);
+                settingsIntent = TextureAssetImportSettingsBinarySerializer.Deserialize(settingsInput);
+            } else {
+                settingsIntent = new TextureAssetImportSettings();
+            }
             settingsIntent.Importer.ImporterId = "gdi";
+            if (string.Equals(relativeTexturePath, MetalDiffuseTextureRelativePath, StringComparison.Ordinal) ||
+                string.Equals(relativeTexturePath, WoodDiffuseTextureRelativePath, StringComparison.Ordinal)) {
+                settingsIntent.Processor.Platforms["ps2"] = new TextureAssetProcessorSettings {
+                    MaxResolution = 256,
+                    ColorFormat = TextureAssetColorFormat.Indexed8,
+                    AlphaPrecision = TextureAssetAlphaPrecision.A8,
+                    IndexingMethodId = TextureAssetIndexingMethod.QuantizedIndexed.ToString()
+                };
+                settingsIntent.Processor.Platforms["n64"] = new TextureAssetProcessorSettings {
+                    MaxResolution = 64,
+                    ColorFormat = TextureAssetColorFormat.Indexed4,
+                    AlphaPrecision = TextureAssetAlphaPrecision.A8,
+                    IndexingMethodId = TextureAssetIndexingMethod.QuantizedIndexed.ToString()
+                };
+            }
             TextureAssetImportSettings settings = assetAuthoringService.WriteGeneratedTexture(
                 relativeTexturePath,
                 File.ReadAllBytes(sourceTexturePath),
@@ -156,9 +180,23 @@ namespace DemoDisc.EditorTools {
 
             ConfigureWindowsPlatform(definition.GetOrCreatePlatform("windows"), diffuseTextureAssetId, roughnessTextureAssetId, metallic);
             ConfigureWindowsPlatform(definition.GetOrCreatePlatform("psp"), diffuseTextureAssetId, roughnessTextureAssetId, metallic);
+            ConfigureWindowsPlatform(definition.GetOrCreatePlatform("psvita"), diffuseTextureAssetId, roughnessTextureAssetId, metallic);
+            definition.GetOrCreatePlatform("psvita").SetFieldValue("parameter-contract", "2");
             ConfigurePs2Platform(definition.GetOrCreatePlatform("ps2"), diffuseTextureAssetId);
             ConfigureGameCubePlatform(definition.GetOrCreatePlatform("gamecube"), diffuseTextureAssetId);
             ConfigureDsPlatform(definition.GetOrCreatePlatform("ds"), diffuseTextureAssetId);
+            GeneratedMaterialPlatformDefinition n64Settings = definition.GetOrCreatePlatform("n64");
+            n64Settings.SchemaId = "n64-standard-v1";
+            n64Settings.SetFieldValue(TextureIdFieldId, diffuseTextureAssetId);
+            n64Settings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
+            n64Settings.SetFieldValue(LightingModeFieldId, "lit");
+            n64Settings.SetFieldValue("transparency", "opaque");
+            GeneratedMaterialPlatformDefinition dcSettings = definition.GetOrCreatePlatform("dc");
+            dcSettings.SchemaId = "dc-standard-v1";
+            dcSettings.SetFieldValue(TextureIdFieldId, diffuseTextureAssetId);
+            dcSettings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
+            dcSettings.SetFieldValue(LightingModeFieldId, "lit");
+            XboxSimpleLitMaterialAuthoring.Configure(definition.GetOrCreatePlatform("xbox"), true, diffuseTextureAssetId, "#FFFFFFFF");
             return definition;
         }
 
