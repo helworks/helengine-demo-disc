@@ -42,6 +42,7 @@ namespace DemoDisc.EditorTools {
         const string MeshVariantName = "Mesh";
 
         const string WindowsMaterialSchemaId = "standard-shader";
+        const string Ps1MaterialSchemaId = "ps1-opaque-v1";
         const string Ps2MaterialSchemaId = "ps2-simple-lit";
         const string GameCubeMaterialSchemaId = "gamecube-standard";
         const string UseCustomShaderFieldId = "use-custom-shader";
@@ -64,7 +65,7 @@ namespace DemoDisc.EditorTools {
         /// <summary>
         /// Stable project-relative path of the generated hero material.
         /// </summary>
-        const string HeroMaterialRelativePath = "Materials/rendering/matrix_render/Hero.hasset";
+        const string HeroMaterialRelativePath = "materials/rendering/matrix_render/Hero.hasset";
 
         /// <summary>
         /// Stable material asset id stored inside the serialized hero material.
@@ -305,6 +306,14 @@ namespace DemoDisc.EditorTools {
             windowsSettings.SetFieldValue(BaseColorFieldId, HeroMaterialColor);
             windowsSettings.SetFieldValue("metallic", "0.0");
             windowsSettings.SetFieldValue("specular", "0.0");
+
+            // The GTE vertex-lit path cannot shade this scene's animated non-uniform scale.
+            // Keep every transform phase and its geometry; PS1 uses the supported flat base color.
+            GeneratedMaterialPlatformDefinition ps1Settings = definition.GetOrCreatePlatform("ps1");
+            ps1Settings.SchemaId = Ps1MaterialSchemaId;
+            ps1Settings.SetFieldValue(LightingModeFieldId, "unlit");
+            ps1Settings.SetFieldValue(AlphaModeFieldId, "opaque");
+            ps1Settings.SetFieldValue(BaseColorFieldId, HeroMaterialColor);
 
             GeneratedMaterialPlatformDefinition ps2Settings = definition.GetOrCreatePlatform("ps2");
             ps2Settings.SchemaId = Ps2MaterialSchemaId;

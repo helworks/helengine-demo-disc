@@ -40,6 +40,7 @@ namespace DemoDisc.EditorTools.tests {
                 InteractionServices);
             Registry = new GeneratedAssetProviderRegistry();
             ShaderLibrary = new EditorBuiltInShaderAssetLibrary(new ShaderBackendRegistry());
+            ShaderLibrary.RegisterCompiledAsset(ShaderCompileTarget.DirectX11, "ForwardStandardShader.hlsl", new ShaderAsset { Id = "ForwardStandardShader" });
             ModelCache = new EngineGeneratedModelCache(CoreValue);
             MaterialCache = new EngineGeneratedMaterialCache(CoreValue, ShaderLibrary);
         }
@@ -87,7 +88,10 @@ namespace DemoDisc.EditorTools.tests {
         }
     }
 
-    sealed class RenderingTestRenderManager3D : RenderManager3D {
+    sealed class RenderingTestRenderManager3D : RenderManager3D, IShaderRenderManager3D {
+        public ShaderCompileTarget ShaderCompileTarget => ShaderCompileTarget.DirectX11;
+        public RuntimeMaterial BuildMaterialFromRaw(ShaderMaterialAsset materialAsset, ShaderAsset shaderAsset) => new ShaderRuntimeMaterial();
+        public void InvalidateShaderResources(string shaderAssetId, ShaderAsset shaderAsset) { }
         public override RuntimeModel BuildModelFromRaw(ModelAsset data) {
             if (data == null) throw new ArgumentNullException(nameof(data));
             RenderingTestRuntimeModel model = new RenderingTestRuntimeModel();

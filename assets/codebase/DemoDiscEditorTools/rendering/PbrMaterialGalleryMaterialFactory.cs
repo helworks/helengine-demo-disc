@@ -21,6 +21,9 @@ namespace DemoDisc.EditorTools {
         /// </summary>
         const string WindowsMaterialSchemaId = "standard-shader";
 
+        /// <summary>Existing PS1 opaque material contract used by the bounded flat-shaded gallery.</summary>
+        const string Ps1MaterialSchemaId = "ps1-opaque-v1";
+
         /// <summary>
         /// Stable PS2 textured material schema identifier.
         /// </summary>
@@ -280,6 +283,15 @@ namespace DemoDisc.EditorTools {
             pspSettings.SetFieldValue(CastsShadowFieldId, "true");
             pspSettings.SetFieldValue(ReceivesShadowFieldId, "true");
             pspSettings.SetFieldValue(BaseColorFieldId, SharedBaseColor);
+
+            // Keep all twenty-five objects and their authored PBR pairs. PS1 omits runtime
+            // lighting so the low-poly gallery uses the flat packet pool instead of exhausting G3.
+            GeneratedMaterialPlatformDefinition ps1Settings = definition.GetOrCreatePlatform("ps1");
+            ps1Settings.SchemaId = Ps1MaterialSchemaId;
+            ps1Settings.SetFieldValue(LightingModeFieldId, "unlit");
+            ps1Settings.SetFieldValue(AlphaModeFieldId, "opaque");
+            ps1Settings.SetFieldValue(DoubleSidedFieldId, "false");
+            ps1Settings.SetFieldValue(BaseColorFieldId, fallbackBaseColor);
 
             GeneratedMaterialPlatformDefinition ps2Settings = definition.GetOrCreatePlatform("ps2");
             ps2Settings.SchemaId = Ps2MaterialSchemaId;
