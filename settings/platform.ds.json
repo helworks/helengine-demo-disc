@@ -7,7 +7,7 @@
     "shaderVariantPruningEnabled": true,
     "selectedOptionValues": {
       "enable-native-runtime-diagnostics": "false",
-      "enable-native-fatal-error-console": "false",
+      "enable-native-fatal-error-console": "true",
       "game-name": "Helengine Demodisc",
       "game-description": "Made with helengine",
       "startup-top-screen-color": "#FF0000",
