@@ -38,6 +38,13 @@ namespace DemoDisc.EditorTools {
         /// </summary>
         const string DsMaterialSchemaId = "ds-standard-textured";
 
+        /// <summary>Authored Xbox diffuse shader identity; this preserves the existing unlit platform material behavior.</summary>
+        const string XboxShaderAssetId = "shaders.rendering.XboxTexturedCubeGrid";
+
+        /// <summary>Project source path resolved by the production shader cook capability.</summary>
+        const string XboxShaderRelativePath = "assets/shaders/rendering/XboxTexturedCubeGrid.hlsl";
+
+
         /// <summary>
         /// Stable standard shader asset identifier used by compatibility material payloads.
         /// </summary>
@@ -315,6 +322,7 @@ namespace DemoDisc.EditorTools {
                 throw new ArgumentException("Project root path must be provided.", nameof(projectRootPath));
             }
 
+            WriteXboxShaderSource(projectRootPath);
             for (int cubeIndex = 0; cubeIndex < CubeTextureRelativePaths.Length; cubeIndex++) {
                 WriteTextureSource(projectRootPath, cubeIndex);
                 WriteMaterialAsset(projectRootPath, cubeIndex);
@@ -572,6 +580,34 @@ namespace DemoDisc.EditorTools {
                 CreateTextureAsset(cubeIndex));
         }
 
+        /// <summary>Stages the real single-texture Xbox shader through the owning transaction, with exact prior-byte validation.</summary>
+        /// <param name="projectRootPath">Project whose generated shader is published together with the materials.</param>
+        void WriteXboxShaderSource(string projectRootPath) {
+            const string source = """
+                cbuffer TransformBuffer : register(b0) { row_major float4x4 worldViewProj; };
+                cbuffer BaseColorBuffer : register(b1) { float4 baseColor; };
+                Texture2D DiffuseTexture : register(t0);
+                SamplerState DiffuseTextureSampler : register(s0);
+                struct VertexInput { float3 position : POSITION; float2 uv : TEXCOORD0; };
+                struct VertexOutput { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
+                VertexOutput VS(VertexInput input) {
+                    VertexOutput output;
+                    output.position = mul(float4(input.position, 1.0f), worldViewProj);
+                    output.uv = input.uv;
+                    return output;
+                }
+                float4 PS(VertexOutput input) : SV_TARGET {
+                    return DiffuseTexture.Sample(DiffuseTextureSampler, input.uv) * baseColor;
+                }
+                """;
+            string path = Path.Combine(projectRootPath, XboxShaderRelativePath.Replace('/', Path.DirectorySeparatorChar));
+            string previous = File.Exists(path)
+                ? "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant()
+                : string.Empty;
+            AssetAuthoringService.WriteGeneratedFile(XboxShaderRelativePath,
+                System.Text.Encoding.UTF8.GetBytes(source + "\n"), previous, EditorGeneratedFileKind.Source, Transaction);
+        }
+
         /// <summary>
         /// Writes one file-backed material asset and its settings sidecar for the supplied cube index.
         /// </summary>
@@ -642,6 +678,13 @@ namespace DemoDisc.EditorTools {
                 ColorFormat = TextureAssetColorFormat.Indexed8,
                 AlphaPrecision = TextureAssetAlphaPrecision.A8
             };
+            // The sixteen procedural 64×64 grid textures must fit N64 TMEM.
+            settings.Processor.Platforms["n64"] = new TextureAssetProcessorSettings {
+                MaxResolution = 64,
+                ColorFormat = TextureAssetColorFormat.Indexed4,
+                AlphaPrecision = TextureAssetAlphaPrecision.A8,
+                IndexingMethodId = TextureAssetIndexingMethod.QuantizedIndexed.ToString()
+            };
             return settings;
         }
 
@@ -666,6 +709,11 @@ namespace DemoDisc.EditorTools {
         GeneratedMaterialAssetDefinition CreateGeneratedMaterialDefinition(int cubeIndex) {
             GeneratedMaterialAssetDefinition definition = new GeneratedMaterialAssetDefinition();
             definition.MaterialAsset = CreateAuthoredMaterialAsset(cubeIndex);
+
+            GeneratedMaterialPlatformDefinition x360Settings = definition.GetOrCreatePlatform("x360");
+            x360Settings.SchemaId = "x360-opaque-unlit";
+            x360Settings.SetFieldValue("lighting-mode", "lit");
+            x360Settings.SetFieldValue("texture-id", CubeTextureAssetIds[cubeIndex]);
 
             GeneratedMaterialPlatformDefinition ps2Settings = definition.GetOrCreatePlatform("ps2");
             ps2Settings.SchemaId = Ps2MaterialSchemaId;
@@ -700,6 +748,23 @@ namespace DemoDisc.EditorTools {
             dsSettings.SetFieldValue(VertexColorModeFieldId, "ignore");
             dsSettings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
             dsSettings.SetFieldValue(LightingModeFieldId, "lit");
+
+            GeneratedMaterialPlatformDefinition dcSettings = definition.GetOrCreatePlatform("dc");
+            dcSettings.SchemaId = "dc-standard-v1";
+            dcSettings.SetFieldValue(TextureIdFieldId, CubeTextureAssetIds[cubeIndex]);
+            dcSettings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
+            dcSettings.SetFieldValue(LightingModeFieldId, "lit");
+
+            GeneratedMaterialPlatformDefinition xboxSettings = definition.GetOrCreatePlatform("xbox");
+            xboxSettings.SchemaId = WindowsMaterialSchemaId;
+            xboxSettings.SetFieldValue(UseCustomShaderFieldId, "true");
+            xboxSettings.SetFieldValue(ShaderAssetIdFieldId, XboxShaderAssetId);
+            xboxSettings.SetFieldValue("vertex-program", XboxShaderAssetId + ".vs");
+            xboxSettings.SetFieldValue("pixel-program", XboxShaderAssetId + ".ps");
+            xboxSettings.SetFieldValue("variant", "default");
+            xboxSettings.SetFieldValue(TextureIdFieldId, CubeTextureAssetIds[cubeIndex]);
+            xboxSettings.SetFieldValue(BaseColorFieldId, "#FFFFFFFF");
+            xboxSettings.SetFieldValue(LightingModeFieldId, "unlit");
 
             GeneratedMaterialPlatformDefinition windowsSettings = definition.GetOrCreatePlatform("windows");
             windowsSettings.SchemaId = WindowsMaterialSchemaId;
