@@ -2,7 +2,11 @@ namespace DemoDisc.menu {
     /// <summary>
     /// Stores the live scene references associated with one baked city menu panel.
     /// </summary>
-    internal sealed class MenuPanelRuntime {
+    internal sealed class MenuPanelRuntime : IDisposable {
+        /// <summary>Owns the wrapper array and its item records; item scene references remain borrowed.</summary>
+        [NativeOwnedMember]
+        MenuItemRuntime[] ItemsValue;
+
         /// <summary>
         /// Initializes one baked city menu panel runtime record.
         /// </summary>
@@ -21,7 +25,7 @@ namespace DemoDisc.menu {
             RootEntity = rootEntity ?? throw new ArgumentNullException(nameof(rootEntity));
             ItemsRootEntity = itemsRootEntity ?? throw new ArgumentNullException(nameof(itemsRootEntity));
             ItemsScrollComponent = itemsScrollComponent ?? throw new ArgumentNullException(nameof(itemsScrollComponent));
-            Items = items ?? throw new ArgumentNullException(nameof(items));
+            ItemsValue = items ?? throw new ArgumentNullException(nameof(items));
             SelectedItemIndex = -1;
         }
 
@@ -48,7 +52,13 @@ namespace DemoDisc.menu {
         /// <summary>
         /// Gets the enabled baked menu items contained by the panel.
         /// </summary>
-        public MenuItemRuntime[] Items { get; }
+        public MenuItemRuntime[] Items => ItemsValue ?? Array.Empty<MenuItemRuntime>();
+
+        /// <summary>Deletes only owned wrapper records and their array; borrowed scene entities/components stay alive.</summary>
+        public void Dispose() {
+            NativeOwnership.DeleteItemsAndRelease(ref ItemsValue);
+            SelectedItemIndex = -1;
+        }
 
         /// <summary>
         /// Gets or sets the currently selected enabled-item index.

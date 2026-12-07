@@ -1,5 +1,8 @@
 {
   "version": 1,
-  "assetId": "107d25b7eb1241f298a23f542adda739",
-  "formerAssetIds": []
+  "assetId": "b6b3f2a588ae4265a2ffb336853126f9",
+  "formerAssetIds": [
+    "107d25b7eb1241f298a23f542adda739",
+    "30de155f06464209bede17ddcc5ac53f"
+  ]
 }
