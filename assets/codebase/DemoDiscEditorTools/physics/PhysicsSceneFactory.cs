@@ -638,6 +638,9 @@ namespace DemoDisc.EditorTools {
             }
 
             children.Add(CreateMarkerEntity("dynamic_sphere_stack.spawn", "SphereStackSpawn", new float3(0f, 0.5f, 0f)));
+            PhysicsDreamcastSphereAuthoring.Apply(children);
+            PhysicsNintendoDsSphereAuthoring.Apply(children);
+            PhysicsPlayStation1SphereAuthoring.Apply(children);
             return children.ToArray();
         }
 
@@ -658,7 +661,7 @@ namespace DemoDisc.EditorTools {
         /// </summary>
         /// <returns>Scenario children containing a ground body, mixed primitive stack, and one spawn marker.</returns>
         SceneEntityAsset[] CreateDynamicMixedStackChildren() {
-            return new[] {
+            SceneEntityAsset[] children = new[] {
                 CreatePhysicsBoxMeshEntity("dynamic_mixed_stack.ground", "Ground", new float3(0f, -0.5f, 0f), new float3(16f, 1f, 14f), float4.Identity, StaticBodyKindCode, false, CreatePhysicsDemoMaterialReference(PhysicsDemoGroundMaterialRelativePath)),
                 CreatePhysicsBoxMeshEntity("dynamic_mixed_stack.box01", "StackBox01", new float3(0f, 0.5f, 0f), new float3(1f, 1f, 1f), float4.Identity, DynamicBodyKindCode, true, CreatePhysicsDemoMaterialReference(PhysicsDemoBlueMaterialRelativePath)),
                 CreatePhysicsSphereMeshEntity("dynamic_mixed_stack.sphere01", "StackSphere01", new float3(0.08f, 1.5f, -0.04f), float4.Identity, DynamicBodyKindCode, true, CreatePhysicsDemoMaterialReference(PhysicsDemoSphereStackGreenMaterialRelativePath)),
@@ -670,6 +673,10 @@ namespace DemoDisc.EditorTools {
                 CreatePhysicsSphereMeshEntity("dynamic_mixed_stack.sphere04", "StackSphere04", new float3(-0.04f, 7.5f, -0.05f), float4.Identity, DynamicBodyKindCode, true, CreatePhysicsDemoMaterialReference(PhysicsDemoSphereStackPurpleMaterialRelativePath)),
                 CreateMarkerEntity("dynamic_mixed_stack.spawn", "MixedStackSpawn", new float3(0f, 0.5f, 0f))
             };
+            PhysicsDreamcastSphereAuthoring.Apply(children);
+            PhysicsNintendoDsSphereAuthoring.Apply(children);
+            PhysicsPlayStation1SphereAuthoring.Apply(children);
+            return children;
         }
 
         /// <summary>
@@ -1671,6 +1678,8 @@ namespace DemoDisc.EditorTools {
             }
 
             WriteSphereTileTextureAssets(projectRootPath);
+            XboxSimpleLitMaterialAuthoring.WriteShader(AssetAuthoringService, Transaction, projectRootPath, false);
+            XboxSimpleLitMaterialAuthoring.WriteShader(AssetAuthoringService, Transaction, projectRootPath, true);
             WriteMaterialAsset(projectRootPath, PhysicsDemoGroundMaterialRelativePath, "PhysicsDemoGround", new float4(0.77f, 0.80f, 0.84f, 1.0f), false, true);
             WriteMaterialAsset(projectRootPath, PhysicsDemoNeutralMaterialRelativePath, "PhysicsDemoNeutral", new float4(0.77f, 0.80f, 0.84f, 1.0f), true, true);
             WriteMaterialAsset(projectRootPath, PhysicsDemoBlueMaterialRelativePath, "PhysicsDemoBlue", new float4(0.33f, 0.56f, 0.90f, 1.0f), true, true);
@@ -2251,6 +2260,12 @@ namespace DemoDisc.EditorTools {
             TextureAssetImportSettings settings = new TextureAssetImportSettings();
             settings.Importer.ImporterId = TextureImporterId;
             settings.Importer.SourceChecksum = ComputeSourceChecksum(textureBytes);
+            settings.Processor.Platforms["n64"] = new TextureAssetProcessorSettings {
+                MaxResolution = 64,
+                ColorFormat = TextureAssetColorFormat.Indexed4,
+                AlphaPrecision = TextureAssetAlphaPrecision.A8,
+                IndexingMethodId = TextureAssetIndexingMethod.QuantizedIndexed.ToString()
+            };
             return settings;
         }
 
@@ -2338,11 +2353,12 @@ namespace DemoDisc.EditorTools {
             DemoDisc.EditorTools.GeneratedMaterialPlatformDefinition dsSettings = definition.GetOrCreatePlatform("ds");
             dsSettings.SchemaId = DsMaterialSchemaId;
             dsSettings.SetFieldValue(TextureAssetIdFieldId, PhysicsDemoSphereTileTextureAssetId);
-            dsSettings.SetFieldValue(DsTextureRelativePathFieldId, "cooked/imported/" + PhysicsDemoSphereTileTextureAssetId);
             dsSettings.SetFieldValue(DoubleSidedFieldId, "false");
             dsSettings.SetFieldValue(VertexColorModeFieldId, "ignore");
             dsSettings.SetFieldValue(BaseColorFieldId, baseColor);
             dsSettings.SetFieldValue(LightingModeFieldId, "lit");
+
+            XboxSimpleLitMaterialAuthoring.Configure(definition.GetOrCreatePlatform("xbox"), true, PhysicsDemoSphereTileTextureAssetId, baseColor);
 
             DemoDisc.EditorTools.GeneratedMaterialAssetWriteService writeService = new DemoDisc.EditorTools.GeneratedMaterialAssetWriteService(AssetAuthoringService, Transaction);
             writeService.WriteMaterial(relativePath, definition);
@@ -2546,6 +2562,8 @@ namespace DemoDisc.EditorTools {
                 platformDefinition.SetFieldValue(ReceivesShadowFieldId, receivesShadows ? "true" : "false");
                 platformDefinition.SetFieldValue(BaseColorFieldId, ConvertColorToHtml(surfaceColor));
             }
+
+            XboxSimpleLitMaterialAuthoring.Configure(definition.GetOrCreatePlatform("xbox"), false, string.Empty, ConvertColorToHtml(surfaceColor));
 
             new DemoDisc.EditorTools.GeneratedMaterialAssetWriteService(AssetAuthoringService, Transaction)
                 .WriteMaterial(relativePath, definition);
