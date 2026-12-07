@@ -11,7 +11,7 @@ namespace DemoDisc.EditorTools {
         /// <summary>
         /// Project-relative path of the shared scene UI font asset.
         /// </summary>
-        public const string RelativePath = "Fonts/DemoDiscSceneUi.ttf";
+        public const string RelativePath = "fonts/DemoDiscSceneUi.ttf";
 
         /// <summary>
         /// Native-pixel rounding mode applied to every scene text component. Setting any mode other than disabled pins the
